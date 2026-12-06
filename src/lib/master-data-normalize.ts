@@ -3,7 +3,7 @@ import { z } from "zod";
 /**
  * Normalisasi nama master data untuk pembandingan dan kunci unik.
  * Harus 100% identik dengan ekspresi SQL di migrasi:
- *   lower(regexp_replace(btrim(val), '\s+', ' ', 'g'))
+ *   lower(btrim(regexp_replace(COALESCE(val, ''), '\s+', ' ', 'g')))
  */
 export function normalizeMasterName(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLowerCase();

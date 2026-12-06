@@ -65,20 +65,41 @@ async function seedUsers() {
       create: { email: u.email, name: u.name, role: u.role, passwordHash },
     });
 
-    // Pastikan setiap User memiliki tepat satu Staff (relasi 1:1)
+    // Pastikan setiap User memiliki tepat satu Staff (relasi 1:1) tanpa bentrok normalizedName
     const displayName = cleanDisplayName(user.name);
     const normalizedName = normalizeMasterName(displayName);
-    await prisma.staff.upsert({
-      where: { userId: user.id },
-      update: { name: displayName, normalizedName, email: user.email, type: StaffType.INTERNAL },
-      create: {
-        name: displayName,
-        normalizedName,
-        email: user.email,
-        type: StaffType.INTERNAL,
-        userId: user.id,
-      },
-    });
+    const existingByUser = await prisma.staff.findUnique({ where: { userId: user.id } });
+    if (existingByUser) {
+      await prisma.staff.update({
+        where: { id: existingByUser.id },
+        data: { name: displayName, normalizedName, email: user.email, type: StaffType.INTERNAL },
+      });
+    } else {
+      const existingByName = await prisma.staff.findUnique({ where: { normalizedName } });
+      if (existingByName && existingByName.userId === null) {
+        await prisma.staff.update({
+          where: { id: existingByName.id },
+          data: {
+            name: displayName,
+            email: user.email,
+            type: StaffType.INTERNAL,
+            userId: user.id,
+          },
+        });
+      } else {
+        await prisma.staff.create({
+          data: {
+            name: displayName,
+            normalizedName: existingByName
+              ? `${normalizedName} (${user.email.toLowerCase()})`
+              : normalizedName,
+            email: user.email,
+            type: StaffType.INTERNAL,
+            userId: user.id,
+          },
+        });
+      }
+    }
   }
 
   for (const name of DEFAULT_PACKAGES) {

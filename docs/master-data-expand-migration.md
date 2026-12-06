@@ -31,7 +31,7 @@ Migrasi `prisma/migrations/20261206125523_add_master_data_expand_backfill/migrat
 
 - Normalisasi nama yang dipakai seragam di SQL dan TypeScript (`src/lib/master-data-normalize.ts`):
   ```sql
-  lower(regexp_replace(btrim(val), '\s+', ' ', 'g'))
+  lower(btrim(regexp_replace(COALESCE(val, ''), '\s+', ' ', 'g')))
   ```
 - Perbedaan huruf besar/kecil dan spasi berlebih (mis. `"Juan"` vs `" juan "`) dikonsolidasikan secara deterministik.
 - **Alias lintas-kata (mis. typo `"Aqsa"` vs `"Aqza"` atau singkatan brand) TIDAK ditebak otomatis.** Tinjau output audit bersama tim sebelum mengeksekusi backfill pada database staging/salinan produksi.

@@ -276,7 +276,7 @@ ALTER TABLE "contribution_production_cost_splits" ADD CONSTRAINT "contribution_p
 
 -- ============================================================================
 -- Backfill Phase (Additive & Idempotent — legacy string columns stay intact)
--- Normalisasi SQL: lower(regexp_replace(btrim(val), '\s+', ' ', 'g'))
+-- Normalisasi SQL: lower(btrim(regexp_replace(COALESCE(val, ''), '\s+', ' ', 'g')))
 -- Catatan: alias mapping lintas-kata TIDAK ditebak otomatis; jika audit
 -- staging/produksi menemukan varian alias, tinjau manual bersama tim terlebih
 -- dahulu sebelum eksekusi produksi (#5, #9).
@@ -284,7 +284,7 @@ ALTER TABLE "contribution_production_cost_splits" ADD CONSTRAINT "contribution_p
 
 -- 1. Seed default master rows untuk Package, LeadSource, dan TeamRole (idempotent)
 INSERT INTO "packages" ("id", "name", "normalized_name", "is_active", "created_at", "updated_at")
-SELECT gen_random_uuid(), v.name, lower(regexp_replace(btrim(v.name), '\s+', ' ', 'g')), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+SELECT gen_random_uuid(), v.name, lower(btrim(regexp_replace(v.name, '\s+', ' ', 'g'))), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 FROM (VALUES
   ('Mapres'),
   ('Kating Gaul'),
@@ -294,7 +294,7 @@ FROM (VALUES
 ON CONFLICT ("normalized_name") DO NOTHING;
 
 INSERT INTO "lead_sources" ("id", "name", "normalized_name", "is_active", "created_at", "updated_at")
-SELECT gen_random_uuid(), v.name, lower(regexp_replace(btrim(v.name), '\s+', ' ', 'g')), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+SELECT gen_random_uuid(), v.name, lower(btrim(regexp_replace(v.name, '\s+', ' ', 'g'))), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 FROM (VALUES
   ('TikTok DM'),
   ('Instagram DM'),
@@ -306,7 +306,7 @@ FROM (VALUES
 ON CONFLICT ("normalized_name") DO NOTHING;
 
 INSERT INTO "team_roles" ("id", "name", "normalized_name", "is_active", "created_at", "updated_at")
-SELECT gen_random_uuid(), v.name, lower(regexp_replace(btrim(v.name), '\s+', ' ', 'g')), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+SELECT gen_random_uuid(), v.name, lower(btrim(regexp_replace(v.name, '\s+', ' ', 'g'))), true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 FROM (VALUES
   ('Creator'),
   ('Editor'),
@@ -319,35 +319,35 @@ ON CONFLICT ("normalized_name") DO NOTHING;
 -- 2. Backfill brands dari campaigns, briefs ("brandName"), dan contribution_plans
 WITH all_brands AS (
   SELECT
-    regexp_replace(btrim("brand_name"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim("brand_name"), '\s+', ' ', 'g')) AS norm_name,
-    NULLIF(btrim("brand_logo_url"), '') AS logo_url,
+    btrim(regexp_replace("brand_name", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace("brand_name", '\s+', ' ', 'g'))) AS norm_name,
+    NULLIF(btrim(regexp_replace(COALESCE("brand_logo_url", ''), '\s+', ' ', 'g')), '') AS logo_url,
     1 AS priority,
     "updated_at" AS sort_ts
   FROM "campaigns"
-  WHERE btrim(COALESCE("brand_name", '')) <> ''
+  WHERE btrim(regexp_replace(COALESCE("brand_name", ''), '\s+', ' ', 'g')) <> ''
 
   UNION ALL
 
   SELECT
-    regexp_replace(btrim("brandName"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim("brandName"), '\s+', ' ', 'g')) AS norm_name,
+    btrim(regexp_replace("brandName", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace("brandName", '\s+', ' ', 'g'))) AS norm_name,
     NULL::text AS logo_url,
     2 AS priority,
     "updatedAt" AS sort_ts
   FROM "briefs"
-  WHERE btrim(COALESCE("brandName", '')) <> ''
+  WHERE btrim(regexp_replace(COALESCE("brandName", ''), '\s+', ' ', 'g')) <> ''
 
   UNION ALL
 
   SELECT
-    regexp_replace(btrim("brand_name"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim("brand_name"), '\s+', ' ', 'g')) AS norm_name,
+    btrim(regexp_replace("brand_name", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace("brand_name", '\s+', ' ', 'g'))) AS norm_name,
     NULL::text AS logo_url,
     3 AS priority,
     "updated_at" AS sort_ts
   FROM "contribution_plans"
-  WHERE btrim(COALESCE("brand_name", '')) <> ''
+  WHERE btrim(regexp_replace(COALESCE("brand_name", ''), '\s+', ' ', 'g')) <> ''
 ),
 ranked_brands AS (
   SELECT DISTINCT ON (norm_name)
@@ -381,36 +381,36 @@ UPDATE "campaigns" c
 SET "brand_id" = b."id"
 FROM "brands" b
 WHERE c."brand_id" IS NULL
-  AND btrim(COALESCE(c."brand_name", '')) <> ''
-  AND b."normalized_name" = lower(regexp_replace(btrim(c."brand_name"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(c."brand_name", ''), '\s+', ' ', 'g')) <> ''
+  AND b."normalized_name" = lower(btrim(regexp_replace(c."brand_name", '\s+', ' ', 'g')));
 
 UPDATE "briefs" br
 SET "brand_id" = b."id"
 FROM "brands" b
 WHERE br."brand_id" IS NULL
-  AND btrim(COALESCE(br."brandName", '')) <> ''
-  AND b."normalized_name" = lower(regexp_replace(btrim(br."brandName"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(br."brandName", ''), '\s+', ' ', 'g')) <> ''
+  AND b."normalized_name" = lower(btrim(regexp_replace(br."brandName", '\s+', ' ', 'g')));
 
 UPDATE "contribution_plans" cp
 SET "brand_id" = b."id"
 FROM "brands" b
 WHERE cp."brand_id" IS NULL
-  AND btrim(COALESCE(cp."brand_name", '')) <> ''
-  AND b."normalized_name" = lower(regexp_replace(btrim(cp."brand_name"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(cp."brand_name", ''), '\s+', ' ', 'g')) <> ''
+  AND b."normalized_name" = lower(btrim(regexp_replace(cp."brand_name", '\s+', ' ', 'g')));
 
 -- 3. Backfill brand_contacts dari briefs."brandContact"
 WITH raw_contacts AS (
   SELECT
     br."brand_id",
-    regexp_replace(btrim(br."brandContact"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim(br."brandContact"), '\s+', ' ', 'g')) AS norm_name,
+    btrim(regexp_replace(br."brandContact", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace(br."brandContact", '\s+', ' ', 'g'))) AS norm_name,
     MIN(br."createdAt") AS first_seen
   FROM "briefs" br
   WHERE br."brand_id" IS NOT NULL
-    AND btrim(COALESCE(br."brandContact", '')) <> ''
+    AND btrim(regexp_replace(COALESCE(br."brandContact", ''), '\s+', ' ', 'g')) <> ''
   GROUP BY br."brand_id",
-    regexp_replace(btrim(br."brandContact"), '\s+', ' ', 'g'),
-    lower(regexp_replace(btrim(br."brandContact"), '\s+', ' ', 'g'))
+    btrim(regexp_replace(br."brandContact", '\s+', ' ', 'g')),
+    lower(btrim(regexp_replace(br."brandContact", '\s+', ' ', 'g')))
 ),
 dedup_contacts AS (
   SELECT DISTINCT ON ("brand_id", norm_name)
@@ -461,25 +461,25 @@ SET "brand_contact_id" = bc."id"
 FROM "brand_contacts" bc
 WHERE br."brand_contact_id" IS NULL
   AND br."brand_id" IS NOT NULL
-  AND btrim(COALESCE(br."brandContact", '')) <> ''
+  AND btrim(regexp_replace(COALESCE(br."brandContact", ''), '\s+', ' ', 'g')) <> ''
   AND bc."brand_id" = br."brand_id"
-  AND bc."normalized_name" = lower(regexp_replace(btrim(br."brandContact"), '\s+', ' ', 'g'));
+  AND bc."normalized_name" = lower(btrim(regexp_replace(br."brandContact", '\s+', ' ', 'g')));
 
 -- 4. Backfill packages dari briefs."packageType" & campaigns.package_type
 WITH all_packages AS (
   SELECT
-    regexp_replace(btrim("packageType"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim("packageType"), '\s+', ' ', 'g')) AS norm_name
+    btrim(regexp_replace("packageType", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace("packageType", '\s+', ' ', 'g'))) AS norm_name
   FROM "briefs"
-  WHERE btrim(COALESCE("packageType", '')) <> ''
+  WHERE btrim(regexp_replace(COALESCE("packageType", ''), '\s+', ' ', 'g')) <> ''
 
   UNION ALL
 
   SELECT
-    regexp_replace(btrim("package_type"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim("package_type"), '\s+', ' ', 'g')) AS norm_name
+    btrim(regexp_replace("package_type", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace("package_type", '\s+', ' ', 'g'))) AS norm_name
   FROM "campaigns"
-  WHERE btrim(COALESCE("package_type", '')) <> ''
+  WHERE btrim(regexp_replace(COALESCE("package_type", ''), '\s+', ' ', 'g')) <> ''
 ),
 distinct_packages AS (
   SELECT DISTINCT ON (norm_name) norm_name, display_name
@@ -495,24 +495,24 @@ UPDATE "briefs" br
 SET "package_id" = p."id"
 FROM "packages" p
 WHERE br."package_id" IS NULL
-  AND btrim(COALESCE(br."packageType", '')) <> ''
-  AND p."normalized_name" = lower(regexp_replace(btrim(br."packageType"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(br."packageType", ''), '\s+', ' ', 'g')) <> ''
+  AND p."normalized_name" = lower(btrim(regexp_replace(br."packageType", '\s+', ' ', 'g')));
 
 UPDATE "campaigns" c
 SET "package_id" = p."id"
 FROM "packages" p
 WHERE c."package_id" IS NULL
-  AND btrim(COALESCE(c."package_type", '')) <> ''
-  AND p."normalized_name" = lower(regexp_replace(btrim(c."package_type"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(c."package_type", ''), '\s+', ' ', 'g')) <> ''
+  AND p."normalized_name" = lower(btrim(regexp_replace(c."package_type", '\s+', ' ', 'g')));
 
 -- 5. Backfill lead_sources dari briefs."source"
 WITH distinct_sources AS (
-  SELECT DISTINCT ON (lower(regexp_replace(btrim("source"), '\s+', ' ', 'g')))
-    regexp_replace(btrim("source"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim("source"), '\s+', ' ', 'g')) AS norm_name
+  SELECT DISTINCT ON (lower(btrim(regexp_replace("source", '\s+', ' ', 'g'))))
+    btrim(regexp_replace("source", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace("source", '\s+', ' ', 'g'))) AS norm_name
   FROM "briefs"
-  WHERE btrim(COALESCE("source", '')) <> ''
-  ORDER BY lower(regexp_replace(btrim("source"), '\s+', ' ', 'g')), "createdAt" ASC
+  WHERE btrim(regexp_replace(COALESCE("source", ''), '\s+', ' ', 'g')) <> ''
+  ORDER BY lower(btrim(regexp_replace("source", '\s+', ' ', 'g'))), "createdAt" ASC
 )
 INSERT INTO "lead_sources" ("id", "name", "normalized_name", "is_active", "created_at", "updated_at")
 SELECT gen_random_uuid(), display_name, norm_name, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
@@ -523,18 +523,18 @@ UPDATE "briefs" br
 SET "lead_source_id" = ls."id"
 FROM "lead_sources" ls
 WHERE br."lead_source_id" IS NULL
-  AND btrim(COALESCE(br."source", '')) <> ''
-  AND ls."normalized_name" = lower(regexp_replace(btrim(br."source"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(br."source", ''), '\s+', ' ', 'g')) <> ''
+  AND ls."normalized_name" = lower(btrim(regexp_replace(br."source", '\s+', ' ', 'g')));
 
 -- 6. Backfill team_roles dari contribution_plan_members.role (kecualikan role AUTH: ADMIN/EDITOR/VIEWER)
 WITH distinct_work_roles AS (
-  SELECT DISTINCT ON (lower(regexp_replace(btrim("role"), '\s+', ' ', 'g')))
-    regexp_replace(btrim("role"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim("role"), '\s+', ' ', 'g')) AS norm_name
+  SELECT DISTINCT ON (lower(btrim(regexp_replace("role", '\s+', ' ', 'g'))))
+    btrim(regexp_replace("role", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace("role", '\s+', ' ', 'g'))) AS norm_name
   FROM "contribution_plan_members"
-  WHERE btrim(COALESCE("role", '')) <> ''
-    AND btrim("role") NOT IN ('ADMIN', 'EDITOR', 'VIEWER')
-  ORDER BY lower(regexp_replace(btrim("role"), '\s+', ' ', 'g')), "role" ASC
+  WHERE btrim(regexp_replace(COALESCE("role", ''), '\s+', ' ', 'g')) <> ''
+    AND btrim(regexp_replace("role", '\s+', ' ', 'g')) NOT IN ('ADMIN', 'EDITOR', 'VIEWER')
+  ORDER BY lower(btrim(regexp_replace("role", '\s+', ' ', 'g'))), "role" ASC
 )
 INSERT INTO "team_roles" ("id", "name", "normalized_name", "is_active", "created_at", "updated_at")
 SELECT gen_random_uuid(), display_name, norm_name, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
@@ -545,20 +545,20 @@ UPDATE "contribution_plan_members" m
 SET "team_role_id" = tr."id"
 FROM "team_roles" tr
 WHERE m."team_role_id" IS NULL
-  AND btrim(COALESCE(m."role", '')) <> ''
-  AND btrim(m."role") NOT IN ('ADMIN', 'EDITOR', 'VIEWER')
-  AND tr."normalized_name" = lower(regexp_replace(btrim(m."role"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(m."role", ''), '\s+', ' ', 'g')) <> ''
+  AND btrim(regexp_replace(m."role", '\s+', ' ', 'g')) NOT IN ('ADMIN', 'EDITOR', 'VIEWER')
+  AND tr."normalized_name" = lower(btrim(regexp_replace(m."role", '\s+', ' ', 'g')));
 
 -- 7. Backfill staff:
 --    (a) 1:1 untuk setiap User yang ada (INTERNAL, user_id unik)
 WITH ranked_users AS (
   SELECT
     u."id",
-    regexp_replace(btrim(u."name"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim(u."name"), '\s+', ' ', 'g')) AS base_norm,
+    btrim(regexp_replace(u."name", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace(u."name", '\s+', ' ', 'g'))) AS base_norm,
     u."email",
     ROW_NUMBER() OVER (
-      PARTITION BY lower(regexp_replace(btrim(u."name"), '\s+', ' ', 'g'))
+      PARTITION BY lower(btrim(regexp_replace(u."name", '\s+', ' ', 'g')))
       ORDER BY u."created_at" ASC, u."id" ASC
     ) AS rn
   FROM "users" u
@@ -593,20 +593,20 @@ ON CONFLICT ("user_id") DO NOTHING;
 --    (b) Staf tambahan (EXTERNAL) dari contribution_plan_members.name & briefs."assignedTo" (split koma)
 WITH external_staff_candidates AS (
   SELECT
-    regexp_replace(btrim(m."name"), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim(m."name"), '\s+', ' ', 'g')) AS norm_name
+    btrim(regexp_replace(m."name", '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace(m."name", '\s+', ' ', 'g'))) AS norm_name
   FROM "contribution_plan_members" m
   WHERE m."user_id" IS NULL
-    AND btrim(COALESCE(m."name", '')) <> ''
+    AND btrim(regexp_replace(COALESCE(m."name", ''), '\s+', ' ', 'g')) <> ''
 
   UNION ALL
 
   SELECT
-    regexp_replace(btrim(raw_pic), '\s+', ' ', 'g') AS display_name,
-    lower(regexp_replace(btrim(raw_pic), '\s+', ' ', 'g')) AS norm_name
+    btrim(regexp_replace(raw_pic, '\s+', ' ', 'g')) AS display_name,
+    lower(btrim(regexp_replace(raw_pic, '\s+', ' ', 'g'))) AS norm_name
   FROM "briefs" br,
   LATERAL unnest(string_to_array(br."assignedTo", ',')) AS raw_pic
-  WHERE btrim(COALESCE(raw_pic, '')) <> ''
+  WHERE btrim(regexp_replace(COALESCE(raw_pic, ''), '\s+', ' ', 'g')) <> ''
 ),
 distinct_external_staff AS (
   SELECT DISTINCT ON (norm_name) norm_name, display_name
@@ -645,8 +645,8 @@ UPDATE "contribution_plan_members" m
 SET "staff_id" = s."id"
 FROM "staff" s
 WHERE m."staff_id" IS NULL
-  AND btrim(COALESCE(m."name", '')) <> ''
-  AND s."normalized_name" = lower(regexp_replace(btrim(m."name"), '\s+', ' ', 'g'));
+  AND btrim(regexp_replace(COALESCE(m."name", ''), '\s+', ' ', 'g')) <> ''
+  AND s."normalized_name" = lower(btrim(regexp_replace(m."name", '\s+', ' ', 'g')));
 
 --    (d) Isi brief_assignees dari briefs."assignedTo" (split koma)
 INSERT INTO "brief_assignees" ("brief_id", "staff_id", "created_at")
@@ -657,11 +657,21 @@ SELECT DISTINCT
 FROM "briefs" br
 CROSS JOIN LATERAL unnest(string_to_array(br."assignedTo", ',')) AS raw_pic
 JOIN "staff" s
-  ON s."normalized_name" = lower(regexp_replace(btrim(raw_pic), '\s+', ' ', 'g'))
-WHERE btrim(COALESCE(raw_pic, '')) <> ''
+  ON s."normalized_name" = lower(btrim(regexp_replace(raw_pic, '\s+', ' ', 'g')))
+WHERE btrim(regexp_replace(COALESCE(raw_pic, ''), '\s+', ' ', 'g')) <> ''
 ON CONFLICT ("brief_id", "staff_id") DO NOTHING;
 
 -- 8. Backfill contribution_task_assignees dari contribution_tasks.assignees
+--    Deduplikasi member per (plan_id, norm_name) agar selaras dengan memberMap di calculateContribution
+WITH canonical_plan_members AS (
+  SELECT DISTINCT ON ("plan_id", lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))))
+    "id",
+    "plan_id",
+    lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))) AS norm_name
+  FROM "contribution_plan_members"
+  WHERE btrim(regexp_replace(COALESCE("name", ''), '\s+', ' ', 'g')) <> ''
+  ORDER BY "plan_id", lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))), "id" DESC
+)
 INSERT INTO "contribution_task_assignees" ("task_id", "member_id", "created_at")
 SELECT DISTINCT
   t."id",
@@ -669,14 +679,23 @@ SELECT DISTINCT
   CURRENT_TIMESTAMP
 FROM "contribution_tasks" t
 CROSS JOIN LATERAL unnest(t."assignees") AS raw_assignee
-JOIN "contribution_plan_members" m
+JOIN canonical_plan_members m
   ON m."plan_id" = t."plan_id"
-  AND lower(regexp_replace(btrim(m."name"), '\s+', ' ', 'g')) =
-      lower(regexp_replace(btrim(raw_assignee), '\s+', ' ', 'g'))
-WHERE btrim(COALESCE(raw_assignee, '')) <> ''
+  AND m.norm_name = lower(btrim(regexp_replace(raw_assignee, '\s+', ' ', 'g')))
+WHERE btrim(regexp_replace(COALESCE(raw_assignee, ''), '\s+', ' ', 'g')) <> ''
 ON CONFLICT ("task_id", "member_id") DO NOTHING;
 
 -- 9. Backfill contribution_production_cost_splits dari JSONB contribution_production_costs.splits
+--    Deduplikasi member per (plan_id, norm_name) agar split tidak pernah tergandakan
+WITH canonical_plan_members AS (
+  SELECT DISTINCT ON ("plan_id", lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))))
+    "id",
+    "plan_id",
+    lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))) AS norm_name
+  FROM "contribution_plan_members"
+  WHERE btrim(regexp_replace(COALESCE("name", ''), '\s+', ' ', 'g')) <> ''
+  ORDER BY "plan_id", lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))), "id" DESC
+)
 INSERT INTO "contribution_production_cost_splits" (
   "id",
   "cost_id",
@@ -690,8 +709,8 @@ SELECT
   c."id",
   m."id",
   CASE
-    WHEN COALESCE(s.elem->>'amount', '') ~ '^-?[0-9]+(\.[0-9]+)?$'
-      THEN GREATEST(0, ROUND((s.elem->>'amount')::numeric))::bigint
+    WHEN btrim(COALESCE(s.elem->>'amount', '')) ~ '^-?[0-9]+(\.[0-9]+)?$'
+      THEN GREATEST(0, ROUND(btrim(s.elem->>'amount')::numeric))::bigint
     ELSE 0
   END,
   NULLIF(s.elem->>'notes', ''),
@@ -700,11 +719,10 @@ FROM "contribution_production_costs" c
 CROSS JOIN LATERAL jsonb_array_elements(
   CASE WHEN jsonb_typeof(c."splits") = 'array' THEN c."splits" ELSE '[]'::jsonb END
 ) AS s(elem)
-JOIN "contribution_plan_members" m
+JOIN canonical_plan_members m
   ON m."plan_id" = c."plan_id"
-  AND lower(regexp_replace(btrim(m."name"), '\s+', ' ', 'g')) =
-      lower(regexp_replace(btrim(COALESCE(s.elem->>'memberName', '')), '\s+', ' ', 'g'))
-WHERE btrim(COALESCE(s.elem->>'memberName', '')) <> ''
+  AND m.norm_name = lower(btrim(regexp_replace(COALESCE(s.elem->>'memberName', ''), '\s+', ' ', 'g')))
+WHERE btrim(regexp_replace(COALESCE(s.elem->>'memberName', ''), '\s+', ' ', 'g')) <> ''
   AND NOT EXISTS (
     SELECT 1
     FROM "contribution_production_cost_splits" existing

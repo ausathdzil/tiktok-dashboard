@@ -102,6 +102,22 @@ function compareCalculations(
           `cost ${b.productionCost}->${a.productionCost}, total ${b.amount}->${a.amount}, ` +
           `tasks ${b.breakdown.length}->${a.breakdown.length}`
       );
+      continue;
+    }
+
+    for (let j = 0; j < b.breakdown.length; j++) {
+      const bt = b.breakdown[j]!;
+      const at = a.breakdown[j]!;
+      if (
+        bt.taskTitle !== at.taskTitle ||
+        bt.taskWeight !== at.taskWeight ||
+        Math.abs(bt.shareWeight - at.shareWeight) > 1e-9
+      ) {
+        diffs.push(
+          `Plan "${planTitle}" member[${i}] task[${j}]: ` +
+            `"${bt.taskTitle}"(${bt.shareWeight}) -> "${at.taskTitle}"(${at.shareWeight})`
+        );
+      }
     }
   }
 
@@ -123,43 +139,43 @@ async function main() {
     const fkGaps = {
       campaignsBrandNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM campaigns WHERE btrim(COALESCE(brand_name, '')) <> '' AND brand_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM campaigns WHERE btrim(regexp_replace(COALESCE(brand_name, ''), '[[:space:]]+', ' ', 'g')) <> '' AND brand_id IS NULL`
       ),
       campaignsPackageNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM campaigns WHERE btrim(COALESCE(package_type, '')) <> '' AND package_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM campaigns WHERE btrim(regexp_replace(COALESCE(package_type, ''), '[[:space:]]+', ' ', 'g')) <> '' AND package_id IS NULL`
       ),
       briefsBrandNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(COALESCE("brandName", '')) <> '' AND brand_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(regexp_replace(COALESCE("brandName", ''), '[[:space:]]+', ' ', 'g')) <> '' AND brand_id IS NULL`
       ),
       briefsBrandContactNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(COALESCE("brandContact", '')) <> '' AND brand_contact_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(regexp_replace(COALESCE("brandContact", ''), '[[:space:]]+', ' ', 'g')) <> '' AND brand_contact_id IS NULL`
       ),
       briefsLeadSourceNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(COALESCE("source", '')) <> '' AND lead_source_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(regexp_replace(COALESCE("source", ''), '[[:space:]]+', ' ', 'g')) <> '' AND lead_source_id IS NULL`
       ),
       briefsPackageNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(COALESCE("packageType", '')) <> '' AND package_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE btrim(regexp_replace(COALESCE("packageType", ''), '[[:space:]]+', ' ', 'g')) <> '' AND package_id IS NULL`
       ),
       contributionPlansBrandNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM contribution_plans WHERE btrim(COALESCE(brand_name, '')) <> '' AND brand_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM contribution_plans WHERE btrim(regexp_replace(COALESCE(brand_name, ''), '[[:space:]]+', ' ', 'g')) <> '' AND brand_id IS NULL`
       ),
       contributionMembersStaffNull: await queryCount(
         tx,
-        sql`SELECT COUNT(*)::int AS cnt FROM contribution_plan_members WHERE btrim(COALESCE(name, '')) <> '' AND staff_id IS NULL`
+        sql`SELECT COUNT(*)::int AS cnt FROM contribution_plan_members WHERE btrim(regexp_replace(COALESCE(name, ''), '[[:space:]]+', ' ', 'g')) <> '' AND staff_id IS NULL`
       ),
       contributionMembersWorkRoleNull: await queryCount(
         tx,
         sql`
           SELECT COUNT(*)::int AS cnt
           FROM contribution_plan_members
-          WHERE btrim(COALESCE(role, '')) <> ''
-            AND btrim(role) NOT IN ('ADMIN', 'EDITOR', 'VIEWER')
+          WHERE btrim(regexp_replace(COALESCE(role, ''), '[[:space:]]+', ' ', 'g')) <> ''
+            AND btrim(regexp_replace(role, '[[:space:]]+', ' ', 'g')) NOT IN ('ADMIN', 'EDITOR', 'VIEWER')
             AND team_role_id IS NULL
         `
       ),
@@ -168,7 +184,45 @@ async function main() {
         sql`
           SELECT COUNT(*)::int AS cnt
           FROM contribution_plan_members
-          WHERE btrim(COALESCE(role, '')) IN ('ADMIN', 'EDITOR', 'VIEWER')
+          WHERE btrim(regexp_replace(COALESCE(role, ''), '[[:space:]]+', ' ', 'g')) IN ('ADMIN', 'EDITOR', 'VIEWER')
+        `
+      ),
+      unmatchedTaskAssignees: await queryCount(
+        tx,
+        sql`
+          SELECT COUNT(*)::int AS cnt
+          FROM contribution_tasks t
+          CROSS JOIN LATERAL unnest(t.assignees) AS raw_assignee
+          WHERE t.is_all_team = false
+            AND btrim(regexp_replace(COALESCE(raw_assignee, ''), '[[:space:]]+', ' ', 'g')) <> ''
+            AND lower(btrim(regexp_replace(raw_assignee, '[[:space:]]+', ' ', 'g'))) <> 'all team'
+            AND NOT EXISTS (
+              SELECT 1
+              FROM contribution_task_assignees cta
+              JOIN contribution_plan_members m ON m.id = cta.member_id
+              WHERE cta.task_id = t.id
+                AND lower(btrim(regexp_replace(m.name, '[[:space:]]+', ' ', 'g'))) =
+                    lower(btrim(regexp_replace(raw_assignee, '[[:space:]]+', ' ', 'g')))
+            )
+        `
+      ),
+      unmatchedCostSplits: await queryCount(
+        tx,
+        sql`
+          SELECT COUNT(*)::int AS cnt
+          FROM contribution_production_costs c
+          CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(c.splits) = 'array' THEN c.splits ELSE '[]'::jsonb END
+          ) AS elem
+          WHERE btrim(regexp_replace(COALESCE(elem->>'memberName', ''), '[[:space:]]+', ' ', 'g')) <> ''
+            AND NOT EXISTS (
+              SELECT 1
+              FROM contribution_production_cost_splits cs
+              JOIN contribution_plan_members m ON m.id = cs.member_id
+              WHERE cs.cost_id = c.id
+                AND lower(btrim(regexp_replace(m.name, '[[:space:]]+', ' ', 'g'))) =
+                    lower(btrim(regexp_replace(COALESCE(elem->>'memberName', ''), '[[:space:]]+', ' ', 'g')))
+            )
         `
       ),
     };
@@ -182,7 +236,7 @@ async function main() {
           COUNT(ba.staff_id)::int AS linked_count
         FROM briefs b
         LEFT JOIN brief_assignees ba ON ba.brief_id = b.id
-        WHERE btrim(COALESCE(b."assignedTo", '')) <> ''
+        WHERE btrim(regexp_replace(COALESCE(b."assignedTo", ''), '[[:space:]]+', ' ', 'g')) <> ''
         GROUP BY b.id, b."assignedTo"
       `
     );
@@ -345,6 +399,14 @@ async function main() {
     [
       "contribution_plan_members.role (non-auth) terisi tapi team_role_id NULL",
       result.fkGaps.contributionMembersWorkRoleNull,
+    ],
+    [
+      "contribution_tasks.assignees (non-all-team) tidak terpetakan ke contribution_task_assignees",
+      result.fkGaps.unmatchedTaskAssignees,
+    ],
+    [
+      "contribution_production_costs.splits tidak terpetakan ke contribution_production_cost_splits",
+      result.fkGaps.unmatchedCostSplits,
     ],
   ];
 
