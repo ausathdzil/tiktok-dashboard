@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, handleAuthError } from "@/lib/auth-helpers";
+import {
+  getSessionOrThrow,
+  handleAuthError,
+  requireRole,
+} from "@/lib/auth-helpers";
 import { calculateEngagement, extractTikTokVideoId } from "@/lib/utils";
 
 const log = createLogger({ module: "api/inhouse" });
@@ -180,7 +184,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await getSessionOrThrow();
+    const session = await getSessionOrThrow();
+    requireRole(session, [Role.ADMIN, Role.EDITOR]);
     const body = await req.json();
     const parsed = createSchema.parse(body);
 

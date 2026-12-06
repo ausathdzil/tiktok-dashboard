@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, handleAuthError } from "@/lib/auth-helpers";
+import {
+  getSessionOrThrow,
+  handleAuthError,
+  requireRole,
+} from "@/lib/auth-helpers";
 
 const log = createLogger({ module: "api/inhouse/weekly-report/[id]" });
 
@@ -17,7 +21,8 @@ export async function PATCH(
   { params }: { params: Promise<{ weeklyReportId: string }> }
 ) {
   try {
-    await getSessionOrThrow();
+    const session = await getSessionOrThrow();
+    requireRole(session, [Role.ADMIN, Role.EDITOR]);
     const { weeklyReportId } = await params;
     const body = await req.json();
     const parsed = patchSchema.parse(body);

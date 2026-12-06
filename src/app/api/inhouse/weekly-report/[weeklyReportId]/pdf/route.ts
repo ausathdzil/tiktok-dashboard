@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { renderToStream } from "@react-pdf/renderer";
+import { Role } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
@@ -31,7 +32,7 @@ export async function GET(
   { params }: { params: Promise<{ weeklyReportId: string }> }
 ) {
   try {
-    await getSessionOrThrow();
+    const session = await getSessionOrThrow();
     const { weeklyReportId } = await params;
 
     const report = await prisma.inhouseWeeklyReport.findUnique({
@@ -80,11 +81,16 @@ export async function GET(
 
     const pdfStream = await renderToStream(InhouseWeeklyReportPDF({ data }));
 
-    // Update generatedAt after successful render-prep (best effort)
-    await prisma.inhouseWeeklyReport.update({
-      where: { id: weeklyReportId },
-      data: { generatedAt: new Date() },
-    });
+    // Keputusan akses: VIEWER boleh mengunduh PDF (read-only), tapi GET tidak
+    // boleh menulis ke DB untuk VIEWER. generatedAt hanya diupdate ADMIN/EDITOR.
+    const canWrite =
+      session.user.role === Role.ADMIN || session.user.role === Role.EDITOR;
+    if (canWrite) {
+      await prisma.inhouseWeeklyReport.update({
+        where: { id: weeklyReportId },
+        data: { generatedAt: new Date() },
+      });
+    }
 
     log.info(
       {

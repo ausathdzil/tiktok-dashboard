@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, handleAuthError } from "@/lib/auth-helpers";
+import {
+  getSessionOrThrow,
+  handleAuthError,
+  requireRole,
+} from "@/lib/auth-helpers";
 import { calculateEngagement } from "@/lib/utils";
 
 const log = createLogger({ module: "api/inhouse/[id]" });
@@ -29,7 +33,8 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await getSessionOrThrow();
+    const session = await getSessionOrThrow();
+    requireRole(session, [Role.ADMIN, Role.EDITOR]);
     const { id } = await params;
     const body = await req.json();
     const parsed = patchSchema.parse(body);
@@ -105,7 +110,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    await getSessionOrThrow();
+    const session = await getSessionOrThrow();
+    requireRole(session, [Role.ADMIN, Role.EDITOR]);
     const { id } = await params;
     await prisma.inhouseVideo.delete({ where: { id } });
     log.info({ id }, "Deleted inhouse video");
