@@ -1,6 +1,13 @@
-import { PrismaClient, Role } from "@prisma/client";
+import { PrismaClient, Role, StaffType } from "@prisma/client";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
+import {
+  cleanDisplayName,
+  DEFAULT_LEAD_SOURCES,
+  DEFAULT_PACKAGES,
+  DEFAULT_TEAM_ROLES,
+  normalizeMasterName,
+} from "../src/lib/master-data-normalize";
 
 const prisma = new PrismaClient();
 
@@ -52,14 +59,55 @@ async function seedUsers() {
   const passwordHash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
 
   for (const u of SEED_USERS) {
-    await prisma.user.upsert({
+    const user = await prisma.user.upsert({
       where: { email: u.email },
       update: { name: u.name, role: u.role },
       create: { email: u.email, name: u.name, role: u.role, passwordHash },
     });
+
+    // Pastikan setiap User memiliki tepat satu Staff (relasi 1:1)
+    const displayName = cleanDisplayName(user.name);
+    const normalizedName = normalizeMasterName(displayName);
+    await prisma.staff.upsert({
+      where: { userId: user.id },
+      update: { name: displayName, normalizedName, email: user.email, type: StaffType.INTERNAL },
+      create: {
+        name: displayName,
+        normalizedName,
+        email: user.email,
+        type: StaffType.INTERNAL,
+        userId: user.id,
+      },
+    });
   }
 
-  console.log(`✅ Upserted ${SEED_USERS.length} users (default password: "${DEFAULT_PASSWORD}")`);
+  for (const name of DEFAULT_PACKAGES) {
+    await prisma.package.upsert({
+      where: { normalizedName: normalizeMasterName(name) },
+      update: {},
+      create: { name, normalizedName: normalizeMasterName(name) },
+    });
+  }
+
+  for (const name of DEFAULT_LEAD_SOURCES) {
+    await prisma.leadSource.upsert({
+      where: { normalizedName: normalizeMasterName(name) },
+      update: {},
+      create: { name, normalizedName: normalizeMasterName(name) },
+    });
+  }
+
+  for (const name of DEFAULT_TEAM_ROLES) {
+    await prisma.teamRole.upsert({
+      where: { normalizedName: normalizeMasterName(name) },
+      update: {},
+      create: { name, normalizedName: normalizeMasterName(name) },
+    });
+  }
+
+  console.log(
+    `✅ Upserted ${SEED_USERS.length} users + 1:1 Staff + default master data (default password: "${DEFAULT_PASSWORD}")`
+  );
 }
 
 async function main() {

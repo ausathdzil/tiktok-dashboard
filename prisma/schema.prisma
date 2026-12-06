@@ -125,6 +125,12 @@ model Campaign {
   startDate    DateTime @map("start_date")
   endDate      DateTime @map("end_date")
   notes        String?  @db.Text
+
+  brandId   String?  @map("brand_id") @db.Uuid
+  brand     Brand?   @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  packageId String?  @map("package_id") @db.Uuid
+  package   Package? @relation(fields: [packageId], references: [id], onDelete: Restrict)
+
   contributionPlan ContributionPlan?
 
   videos    CampaignVideo[]
@@ -132,6 +138,8 @@ model Campaign {
   updatedAt DateTime        @updatedAt @map("updated_at")
 
   @@index([createdAt(sort: Desc)])
+  @@index([brandId])
+  @@index([packageId])
   brief           Brief?
   @@map("campaigns")
 }
@@ -187,6 +195,7 @@ model User {
   role         Role     @default(VIEWER)
   createdAt    DateTime @default(now()) @map("created_at")
 
+  staff               Staff?
   contributionMembers ContributionPlanMember[]
 
   @@map("users")
@@ -261,6 +270,17 @@ model Brief {
   internalNotes   String?
   brandNotes      String?
 
+  brandId         String?       @map("brand_id") @db.Uuid
+  brand           Brand?        @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  brandContactId  String?       @map("brand_contact_id") @db.Uuid
+  contact         BrandContact? @relation(fields: [brandContactId], references: [id], onDelete: Restrict)
+  leadSourceId    String?       @map("lead_source_id") @db.Uuid
+  leadSource      LeadSource?   @relation(fields: [leadSourceId], references: [id], onDelete: Restrict)
+  packageId       String?       @map("package_id") @db.Uuid
+  package         Package?      @relation(fields: [packageId], references: [id], onDelete: Restrict)
+
+  assignees       BriefAssignee[]
+
   campaignId      String?     @unique @db.Uuid
   campaign        Campaign?   @relation(fields: [campaignId], references: [id])
 
@@ -269,23 +289,29 @@ model Brief {
 
   @@index([status])
   @@index([createdAt])
+  @@index([brandId])
+  @@index([brandContactId])
+  @@index([leadSourceId])
+  @@index([packageId])
   @@map("briefs")
 }
 
 /// Contribution Plan untuk pembagian fee brand di bawah Inhouse
 model ContributionPlan {
-  id          String   @id @default(uuid()) @db.Uuid
-  campaignId  String?  @unique @map("campaign_id") @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
+  campaignId  String?   @unique @map("campaign_id") @db.Uuid
   campaign    Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   title       String
-  brandName   String?  @map("brand_name")
-  totalAmount BigInt   @default(0) @map("total_amount")
-  objective   String?  @db.Text
-  planType    String?  @map("plan_type")
-  howTo       String?  @map("how_to")
-  notes       String?  @db.Text
-  date        DateTime @default(now())
-  status      String   @default("ACTIVE") // 'DRAFT' | 'ACTIVE' | 'ARCHIVED'
+  brandName   String?   @map("brand_name")
+  brandId     String?   @map("brand_id") @db.Uuid
+  brand       Brand?    @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  totalAmount BigInt    @default(0) @map("total_amount")
+  objective   String?   @db.Text
+  planType    String?   @map("plan_type")
+  howTo       String?   @map("how_to")
+  notes       String?   @db.Text
+  date        DateTime  @default(now())
+  status      String    @default("ACTIVE") // 'DRAFT' | 'ACTIVE' | 'ARCHIVED'
 
   members         ContributionPlanMember[]
   tasks           ContributionTask[]
@@ -295,21 +321,31 @@ model ContributionPlan {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([createdAt(sort: Desc)])
+  @@index([brandId])
   @@map("contribution_plans")
 }
 
 model ContributionPlanMember {
-  id     String  @id @default(uuid()) @db.Uuid
-  planId String  @map("plan_id") @db.Uuid
-  userId String? @map("user_id") @db.Uuid
-  name   String
-  role   String?
+  id         String  @id @default(uuid()) @db.Uuid
+  planId     String  @map("plan_id") @db.Uuid
+  userId     String? @map("user_id") @db.Uuid
+  staffId    String? @map("staff_id") @db.Uuid
+  teamRoleId String? @map("team_role_id") @db.Uuid
+  name       String
+  role       String?
 
-  plan ContributionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
-  user User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  plan     ContributionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  user     User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  staff    Staff?           @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  teamRole TeamRole?        @relation(fields: [teamRoleId], references: [id], onDelete: Restrict)
+
+  taskAssignees ContributionTaskAssignee[]
+  costSplits    ContributionProductionCostSplit[]
 
   @@index([planId])
   @@index([userId])
+  @@index([staffId])
+  @@index([teamRoleId])
   @@map("contribution_plan_members")
 }
 
@@ -324,7 +360,8 @@ model ContributionTask {
   assignees   String[] @default([])
   notes       String?  @db.Text
 
-  plan ContributionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  plan          ContributionPlan           @relation(fields: [planId], references: [id], onDelete: Cascade)
+  taskAssignees ContributionTaskAssignee[]
 
   @@index([planId])
   @@map("contribution_tasks")
@@ -339,9 +376,190 @@ model ContributionProductionCost {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  plan ContributionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  plan       ContributionPlan                  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  costSplits ContributionProductionCostSplit[]
 
   @@index([planId])
   @@map("contribution_production_costs")
+}
+
+// ============================================================================
+// Master Data (Epic #4 — Expand Phase #5)
+// ============================================================================
+
+enum StaffType {
+  INTERNAL
+  EXTERNAL
+}
+
+/// Master data staf / kontributor (internal punya relasi 1:1 opsional ke User, eksternal tanpa login).
+model Staff {
+  id             String    @id @default(uuid()) @db.Uuid
+  name           String
+  normalizedName String    @unique @map("normalized_name")
+  nickname       String?
+  email          String?
+  phone          String?
+  type           StaffType @default(INTERNAL)
+  isActive       Boolean   @default(true) @map("is_active")
+
+  userId String? @unique @map("user_id") @db.Uuid
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  briefAssignments    BriefAssignee[]
+  contributionMembers ContributionPlanMember[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive])
+  @@index([type])
+  @@map("staff")
+}
+
+/// Master data brand klien (unik berdasarkan normalized_name).
+model Brand {
+  id             String  @id @default(uuid()) @db.Uuid
+  name           String
+  normalizedName String  @unique @map("normalized_name")
+  logoUrl        String? @map("logo_url")
+  industry       String?
+  notes          String? @db.Text
+  isActive       Boolean @default(true) @map("is_active")
+
+  contacts          BrandContact[]
+  briefs            Brief[]
+  campaigns         Campaign[]
+  contributionPlans ContributionPlan[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive])
+  @@map("brands")
+}
+
+/// Kontak PIC dari suatu Brand.
+model BrandContact {
+  id             String  @id @default(uuid()) @db.Uuid
+  brandId        String  @map("brand_id") @db.Uuid
+  brand          Brand   @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  name           String
+  normalizedName String  @map("normalized_name")
+  position       String?
+  phone          String?
+  email          String?
+  isPrimary      Boolean @default(false) @map("is_primary")
+  isActive       Boolean @default(true) @map("is_active")
+
+  briefs Brief[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([brandId, normalizedName])
+  @@index([brandId])
+  @@index([isActive])
+  @@map("brand_contacts")
+}
+
+/// Master data paket campaign/brief (Mapres, Kating Gaul, Cumlaude, Custom, dll.).
+model Package {
+  id                    String  @id @default(uuid()) @db.Uuid
+  name                  String
+  normalizedName        String  @unique @map("normalized_name")
+  basePrice             BigInt? @map("base_price")
+  defaultDeliverables   String? @map("default_deliverables") @db.Text
+  defaultViewsGuarantee Int?    @map("default_views_guarantee")
+  description           String? @db.Text
+  isActive              Boolean @default(true) @map("is_active")
+
+  briefs    Brief[]
+  campaigns Campaign[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive])
+  @@map("packages")
+}
+
+/// Master data sumber lead / inquiry (TikTok DM, Instagram DM, Email, WhatsApp, Referral, dll.).
+model LeadSource {
+  id             String  @id @default(uuid()) @db.Uuid
+  name           String
+  normalizedName String  @unique @map("normalized_name")
+  description    String? @db.Text
+  isActive       Boolean @default(true) @map("is_active")
+
+  briefs Brief[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive])
+  @@map("lead_sources")
+}
+
+/// Master data peran kerja tim (Creator, Editor, Talent, Scriptwriter, PM, dll.) — terpisah dari Role otorisasi.
+model TeamRole {
+  id             String  @id @default(uuid()) @db.Uuid
+  name           String
+  normalizedName String  @unique @map("normalized_name")
+  description    String? @db.Text
+  isActive       Boolean @default(true) @map("is_active")
+
+  contributionMembers ContributionPlanMember[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive])
+  @@map("team_roles")
+}
+
+/// Relasi many-to-many Brief <-> Staff (pengganti Brief.assignedTo multi-nama).
+model BriefAssignee {
+  briefId   String   @map("brief_id") @db.Uuid
+  staffId   String   @map("staff_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  brief Brief @relation(fields: [briefId], references: [id], onDelete: Cascade)
+  staff Staff @relation(fields: [staffId], references: [id], onDelete: Restrict)
+
+  @@id([briefId, staffId])
+  @@index([staffId])
+  @@map("brief_assignees")
+}
+
+/// Relasi many-to-many ContributionTask <-> ContributionPlanMember (pengganti ContributionTask.assignees).
+model ContributionTaskAssignee {
+  taskId    String   @map("task_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  task   ContributionTask       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  member ContributionPlanMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, memberId])
+  @@index([memberId])
+  @@map("contribution_task_assignees")
+}
+
+/// Relasi split biaya produksi ke ContributionPlanMember (pengganti JSON ContributionProductionCost.splits).
+model ContributionProductionCostSplit {
+  id        String   @id @default(uuid()) @db.Uuid
+  costId    String   @map("cost_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  amount    BigInt   @default(0)
+  notes     String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+
+  cost   ContributionProductionCost @relation(fields: [costId], references: [id], onDelete: Cascade)
+  member ContributionPlanMember     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([costId])
+  @@index([memberId])
+  @@map("contribution_production_cost_splits")
 }
 
