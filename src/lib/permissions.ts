@@ -9,10 +9,10 @@ const ADMIN_ONLY = ["ADMIN"] as const satisfies readonly Role[];
  * Pure & client-safe (hanya memakai type import) agar bisa dipakai di server,
  * Edge middleware, maupun Client Component (`usePermission` pada #14).
  *
- * Catatan (#15 — needs-decision):
- * `brief:delete`, `campaign:delete`, `contribution:delete`, dan `contribution:read`
- * mempertahankan perilaku route yang ada saat ini agar tidak menimbulkan regresi
- * sebelum keputusan produk di #15 difinalkan.
+ * Keputusan produk (#15):
+ * - `brief:readSensitive` & `contribution:readSensitive`: hanya ADMIN & EDITOR
+ *   (VIEWER menerima data non-finansial/non-internal saja).
+ * - `brief:delete`, `campaign:delete`, `contribution:delete`: ADMIN & EDITOR.
  */
 export const PERMISSIONS = {
   // Analytics
@@ -23,12 +23,12 @@ export const PERMISSIONS = {
   "brief:read": ALL_ROLES,
   "brief:readSensitive": STAFF_WRITE_ROLES,
   "brief:write": STAFF_WRITE_ROLES,
-  "brief:delete": STAFF_WRITE_ROLES, // Pending keputusan #15 (usulan target: ADMIN_ONLY)
+  "brief:delete": STAFF_WRITE_ROLES,
 
   // Campaign
   "campaign:read": ALL_ROLES,
   "campaign:write": STAFF_WRITE_ROLES,
-  "campaign:delete": STAFF_WRITE_ROLES, // Pending keputusan #15 (usulan target: ADMIN_ONLY)
+  "campaign:delete": STAFF_WRITE_ROLES,
 
   // Inhouse
   "inhouse:read": ALL_ROLES,
@@ -36,9 +36,10 @@ export const PERMISSIONS = {
   "inhouse:delete": STAFF_WRITE_ROLES,
 
   // Contribution
-  "contribution:read": ALL_ROLES, // Pending keputusan #15 (usulan target: tanpa nominal / ADMIN+EDITOR)
+  "contribution:read": ALL_ROLES,
+  "contribution:readSensitive": STAFF_WRITE_ROLES,
   "contribution:write": STAFF_WRITE_ROLES,
-  "contribution:delete": STAFF_WRITE_ROLES, // Pending keputusan #15 (usulan target: ADMIN_ONLY)
+  "contribution:delete": STAFF_WRITE_ROLES,
 
   // Master Data (#6)
   "master:read": ALL_ROLES,

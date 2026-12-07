@@ -32,7 +32,7 @@ interface Brief {
   status: BriefStatus;
   campaignName: string | null;
   packageType: string | null;
-  customPrice: number | null;
+  customPrice?: number | null;
   startDate: string | null;
   endDate: string | null;
   assignedTo: string | null;
@@ -56,6 +56,7 @@ const STATUS_ORDER: BriefStatus[] = ["INQUIRY", "NEGOTIATING", "CONFIRMED", "ACT
 export default function BriefsPage() {
   const canWrite = usePermission("brief:write");
   const canDelete = usePermission("brief:delete");
+  const canReadSensitive = usePermission("brief:readSensitive");
   const [briefs, setBriefs] = useState<Brief[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -234,7 +235,7 @@ export default function BriefsPage() {
                               Assigned: <span className="font-medium text-foreground">{b.assignedTo}</span>
                             </div>
                           )}
-                          {b.customPrice && (
+                          {canReadSensitive && b.customPrice && (
                             <div>
                               Price: <span className="font-medium text-foreground">Rp {b.customPrice.toLocaleString("id-ID")}</span>
                             </div>

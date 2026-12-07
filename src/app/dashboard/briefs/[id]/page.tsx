@@ -43,7 +43,7 @@ interface BriefDetail {
   description: string | null;
   packageId: string | null;
   packageType: string | null;
-  customPrice: number | null;
+  customPrice?: number | null;
   deliverables: string | null;
   startDate: string | null;
   endDate: string | null;
@@ -53,7 +53,7 @@ interface BriefDetail {
   assignedTo: string | null;
   staffIds?: string[];
   staffAssignees?: Array<{ id: string; name: string; isActive?: boolean }>;
-  internalNotes: string | null;
+  internalNotes?: string | null;
   brandNotes: string | null;
 
   campaignId: string | null;
@@ -87,6 +87,7 @@ export default function BriefDetailPage({
   const router = useRouter();
   const canEdit = usePermission("brief:write");
   const canCreateMaster = usePermission("master:write");
+  const canReadSensitive = usePermission("brief:readSensitive");
 
   const [brief, setBrief] = useState<BriefDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -500,13 +501,15 @@ export default function BriefDetailPage({
                   className="mt-1"
                 />
               </div>
-              <Field
-                label="Custom Price (Rp)"
-                type="number"
-                value={form.customPrice ? String(form.customPrice) : ""}
-                onChange={(v) => update("customPrice", v ? parseInt(v, 10) : null)}
-                placeholder="400000"
-              />
+              {canReadSensitive && (
+                <Field
+                  label="Custom Price (Rp)"
+                  type="number"
+                  value={form.customPrice ? String(form.customPrice) : ""}
+                  onChange={(v) => update("customPrice", v ? parseInt(v, 10) : null)}
+                  placeholder="400000"
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -562,15 +565,17 @@ export default function BriefDetailPage({
             <CardTitle className="text-lg">Notes</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div>
-              <label className="text-sm font-medium">Internal Notes (team only)</label>
-              <textarea
-                value={form.internalNotes || ""}
-                onChange={(e) => update("internalNotes", e.target.value)}
-                rows={3}
-                className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm resize-y"
-              />
-            </div>
+            {canReadSensitive && (
+              <div>
+                <label className="text-sm font-medium">Internal Notes (team only)</label>
+                <textarea
+                  value={form.internalNotes || ""}
+                  onChange={(e) => update("internalNotes", e.target.value)}
+                  rows={3}
+                  className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm resize-y"
+                />
+              </div>
+            )}
 
             <div>
               <label className="text-sm font-medium">Brand Notes (potential brand-facing)</label>

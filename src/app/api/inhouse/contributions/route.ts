@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/authz";
+import { redactContributionPlan } from "@/lib/redact";
 import { createLogger } from "@/lib/logger";
 import {
   DEFAULT_CONTRIBUTION_TASKS,
@@ -18,7 +19,7 @@ const log = createLogger({ module: "api/inhouse/contributions" });
 
 export const GET = withAuth(
   "contribution:read",
-  async () => {
+  async (_req, { session }) => {
     const plans = await prisma.contributionPlan.findMany({
       orderBy: { createdAt: "desc" },
       include: {
@@ -35,17 +36,22 @@ export const GET = withAuth(
       },
     });
 
-    const serializedPlans = plans.map((p) => ({
-      ...p,
-      brandName: p.brand?.name ?? p.brandName,
-      totalAmount: Number(p.totalAmount),
-      productionCosts: (p.productionCosts || []).map((c) => ({
-        id: c.id,
-        notes: c.notes || "",
-        totalAmount: Number(c.totalAmount),
-        splits: Array.isArray(c.splits) ? c.splits : [],
-      })),
-    }));
+    const serializedPlans = plans.map((p) =>
+      redactContributionPlan(
+        {
+          ...p,
+          brandName: p.brand?.name ?? p.brandName,
+          totalAmount: Number(p.totalAmount),
+          productionCosts: (p.productionCosts || []).map((c) => ({
+            id: c.id,
+            notes: c.notes || "",
+            totalAmount: Number(c.totalAmount),
+            splits: Array.isArray(c.splits) ? c.splits : [],
+          })),
+        },
+        session.user.role
+      )
+    );
 
     return NextResponse.json({ plans: serializedPlans });
   },
