@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/authz";
 import {
@@ -14,6 +15,85 @@ import {
 } from "@/lib/master-data-server";
 
 const log = createLogger({ module: "api/inhouse/contributions/[id]" });
+
+const nonNegativeIntSchema = z.union([
+  z
+    .number({ message: "Nominal harus berupa angka" })
+    .finite("Nominal harus berupa angka valid")
+    .int("Nominal harus berupa bilangan bulat")
+    .min(0, "Nominal tidak boleh negatif"),
+  z
+    .string()
+    .trim()
+    .regex(/^\d+$/, "Nominal harus berupa bilangan bulat non-negatif")
+    .transform((val) => Number(val))
+    .refine((n) => Number.isSafeInteger(n), "Nominal terlalu besar"),
+]);
+
+const validDateSchema = z.union([
+  z.date().refine((d) => !Number.isNaN(d.getTime()), "Tanggal tidak valid"),
+  z
+    .string()
+    .trim()
+    .min(1, "Tanggal tidak valid")
+    .refine((s) => !Number.isNaN(Date.parse(s)), "Tanggal tidak valid")
+    .transform((s) => new Date(s)),
+]);
+
+const optionalNullableUuidSchema = z
+  .union([z.literal(""), uuidSchema])
+  .transform((v) => (v === "" ? null : v))
+  .nullable()
+  .optional();
+
+const memberSchema = z.object({
+  name: z.string().trim().min(1, "Nama member wajib diisi").max(120),
+  userId: optionalNullableUuidSchema,
+  role: z.string().trim().max(100).nullable().optional(),
+});
+
+const taskSchema = z.object({
+  orderNumber: z.number().int("Urutan task harus bilangan bulat").min(1, "Urutan task minimal 1").optional(),
+  title: z.string().trim().min(1, "Judul task wajib diisi").max(200),
+  weight: z
+    .number({ message: "Bobot task harus berupa angka" })
+    .finite("Bobot task harus berupa angka valid")
+    .min(0, "Bobot task minimal 0")
+    .max(100, "Bobot task maksimal 100"),
+  details: z.string().max(2000).nullable().optional(),
+  isAllTeam: z.boolean().optional(),
+  assignees: z.array(z.string().trim().min(1)).optional(),
+  notes: z.string().max(2000).nullable().optional(),
+});
+
+const productionCostSplitSchema = z.object({
+  memberName: z.string().trim().min(1, "Nama member split wajib diisi").max(120),
+  amount: nonNegativeIntSchema,
+  notes: z.string().max(1000).nullable().optional(),
+});
+
+const productionCostSchema = z.object({
+  id: z.string().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  totalAmount: nonNegativeIntSchema.optional(),
+  splits: z.array(productionCostSplitSchema).optional(),
+});
+
+const putContributionSchema = z.object({
+  title: z.string().trim().min(1, "Judul plan wajib diisi").max(200).optional(),
+  brandId: optionalNullableUuidSchema,
+  brandName: z.string().trim().max(200).nullable().optional(),
+  totalAmount: nonNegativeIntSchema.optional(),
+  objective: z.string().max(5000).nullable().optional(),
+  planType: z.string().max(500).nullable().optional(),
+  howTo: z.string().max(2000).nullable().optional(),
+  notes: z.string().max(5000).nullable().optional(),
+  date: validDateSchema.optional(),
+  status: z.enum(["DRAFT", "ACTIVE", "ARCHIVED"]).optional(),
+  members: z.array(memberSchema).optional(),
+  tasks: z.array(taskSchema).optional(),
+  productionCosts: z.array(productionCostSchema).optional(),
+});
 
 export const GET = withAuth<{ id: string }>(
   "contribution:read",
@@ -87,6 +167,7 @@ export const PUT = withAuth<{ id: string }>(
     try {
       const { id } = await params;
       const body = await req.json();
+      const parsed = putContributionSchema.parse(body);
 
       const existing = await prisma.contributionPlan.findUnique({
         where: { id },
@@ -113,16 +194,15 @@ export const PUT = withAuth<{ id: string }>(
         members,
         tasks,
         productionCosts,
-      } = body;
+      } = parsed;
 
       const brandPatch: { brandId?: string | null; brandName?: string | null } = {};
       if (brandId !== undefined) {
-        if (brandId === null || brandId === "") {
+        if (brandId === null) {
           brandPatch.brandId = null;
           brandPatch.brandName = null;
         } else if (brandId !== existing.brandId) {
-          const validBrandId = uuidSchema.parse(brandId);
-          const brand = await resolveActiveBrand(prisma, validBrandId);
+          const brand = await resolveActiveBrand(prisma, brandId);
           brandPatch.brandId = brand.id;
           brandPatch.brandName = brand.name;
         } else {
@@ -145,120 +225,86 @@ export const PUT = withAuth<{ id: string }>(
             ...(title !== undefined && { title }),
             ...brandPatch,
             ...(totalAmount !== undefined && {
-              totalAmount: BigInt(Math.round(Number(totalAmount) || 0)),
+              totalAmount: BigInt(totalAmount),
             }),
             ...(objective !== undefined && { objective }),
             ...(planType !== undefined && { planType }),
             ...(howTo !== undefined && { howTo }),
             ...(notes !== undefined && { notes }),
             ...(status !== undefined && { status }),
-            ...(date !== undefined && { date: new Date(date) }),
+            ...(date !== undefined && { date }),
           },
         });
 
-      // 2. If members are passed, replace them
-      if (Array.isArray(members)) {
-        await tx.contributionPlanMember.deleteMany({
-          where: { planId: id },
-        });
+        // 2. If members are passed, replace them
+        if (Array.isArray(members)) {
+          await tx.contributionPlanMember.deleteMany({
+            where: { planId: id },
+          });
 
-        if (members.length > 0) {
-          await tx.contributionPlanMember.createMany({
-            data: members.map(
-              (m: {
-                name: string;
-                userId?: string | null;
-                role?: string | null;
-              }) => ({
+          if (members.length > 0) {
+            await tx.contributionPlanMember.createMany({
+              data: members.map((m) => ({
                 planId: id,
                 name: m.name,
-                userId: m.userId || null,
-                role: m.role || null,
-              })
-            ),
-          });
+                userId: m.userId ?? null,
+                role: m.role ?? null,
+              })),
+            });
+          }
         }
-      }
 
-      // 3. If tasks are passed, replace them
-      if (Array.isArray(tasks)) {
-        await tx.contributionTask.deleteMany({
-          where: { planId: id },
-        });
+        // 3. If tasks are passed, replace them
+        if (Array.isArray(tasks)) {
+          await tx.contributionTask.deleteMany({
+            where: { planId: id },
+          });
 
-        if (tasks.length > 0) {
-          await tx.contributionTask.createMany({
-            data: tasks.map(
-              (
-                t: {
-                  orderNumber?: number;
-                  title: string;
-                  weight: number;
-                  details?: string | null;
-                  isAllTeam?: boolean;
-                  assignees?: string[];
-                  notes?: string | null;
-                },
-                idx: number
-              ) => ({
+          if (tasks.length > 0) {
+            await tx.contributionTask.createMany({
+              data: tasks.map((t, idx) => ({
                 planId: id,
                 orderNumber: t.orderNumber ?? idx + 1,
                 title: t.title,
-                weight: Number(t.weight) || 0,
-                details: t.details || "",
-                isAllTeam: !!t.isAllTeam,
-                assignees: Array.isArray(t.assignees) ? t.assignees : [],
-                notes: t.notes || "",
-              })
-            ),
-          });
+                weight: t.weight,
+                details: t.details ?? "",
+                isAllTeam: Boolean(t.isAllTeam),
+                assignees: t.assignees ?? [],
+                notes: t.notes ?? "",
+              })),
+            });
+          }
         }
-      }
 
-      // 4. If productionCosts are passed, replace them
-      if (Array.isArray(productionCosts)) {
-        await tx.contributionProductionCost.deleteMany({
-          where: { planId: id },
-        });
+        // 4. If productionCosts are passed, replace them
+        if (Array.isArray(productionCosts)) {
+          await tx.contributionProductionCost.deleteMany({
+            where: { planId: id },
+          });
 
-        if (productionCosts.length > 0) {
-          await tx.contributionProductionCost.createMany({
-            data: productionCosts.map(
-              (c: {
-                notes?: string | null;
-                totalAmount?: number | bigint;
-                splits?: Array<{
-                  memberName?: string;
-                  amount?: number;
-                  notes?: string;
-                }>;
-              }) => {
-                const splits = Array.isArray(c.splits) ? c.splits : [];
-                const computedTotal = splits.reduce(
-                  (sum: number, s) => sum + (Number(s.amount) || 0),
-                  0
-                );
+          if (productionCosts.length > 0) {
+            await tx.contributionProductionCost.createMany({
+              data: productionCosts.map((c) => {
+                const splits = c.splits ?? [];
+                const computedTotal = splits.reduce((sum, s) => sum + s.amount, 0);
                 const finalAmount =
-                  splits.length > 0
-                    ? computedTotal
-                    : Number(c.totalAmount) || 0;
+                  splits.length > 0 ? computedTotal : (c.totalAmount ?? 0);
 
                 return {
                   planId: id,
-                  notes: c.notes || "",
-                  totalAmount: BigInt(Math.max(0, Math.round(finalAmount))),
+                  notes: c.notes ?? "",
+                  totalAmount: BigInt(finalAmount),
                   splits: splits.map((s) => ({
-                    memberName: String(s.memberName || "").trim(),
-                    amount: Math.max(0, Math.round(Number(s.amount) || 0)),
-                    notes: s.notes ? String(s.notes) : "",
+                    memberName: s.memberName,
+                    amount: s.amount,
+                    notes: s.notes ?? "",
                   })),
                 };
-              }
-            ),
-          });
+              }),
+            });
+          }
         }
-      }
-    });
+      });
 
       const updated = await prisma.contributionPlan.findUnique({
         where: { id },

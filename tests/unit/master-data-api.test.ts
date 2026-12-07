@@ -54,6 +54,7 @@ const { mockAuth, mockPrisma, mockCreateDraftPlan } = vi.hoisted(() => ({
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     briefAssignee: {
       findMany: vi.fn(),
@@ -707,7 +708,7 @@ describe("Master Data FK Switch (#7) — Active validation, dual-write & rename 
       createdAt: now,
       updatedAt: now,
     });
-    mockPrisma.brief.update.mockResolvedValueOnce({ id: UUID_1, campaignId: UUID_4, status: "ACTIVE" });
+    mockPrisma.brief.updateMany.mockResolvedValueOnce({ count: 1 });
     mockCreateDraftPlan.mockResolvedValueOnce({
       id: UUID_5,
       title: "Contribution Plan - Ramadan 2026",
