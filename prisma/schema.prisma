@@ -188,12 +188,13 @@ enum Role {
 
 /// Internal user account untuk akses dashboard.
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique
-  name         String
-  passwordHash String   @map("password_hash")
-  role         Role     @default(VIEWER)
-  createdAt    DateTime @default(now()) @map("created_at")
+  id                 String   @id @default(uuid()) @db.Uuid
+  email              String   @unique
+  name               String
+  passwordHash       String   @map("password_hash")
+  role               Role     @default(VIEWER)
+  mustChangePassword Boolean  @default(false) @map("must_change_password")
+  createdAt          DateTime @default(now()) @map("created_at")
 
   staff               Staff?
   contributionMembers ContributionPlanMember[]
