@@ -11,6 +11,7 @@ pnpm dev          # Next.js dev server with Turbopack (http://localhost:3000)
 pnpm build        # prisma generate && next build
 pnpm start        # production server
 pnpm lint         # next lint (ESLint flat config in eslint.config.mjs)
+pnpm typecheck    # tsc --noEmit
 
 pnpm db:migrate   # prisma migrate dev
 pnpm db:seed      # runs tsx prisma/seed.ts (inserts dummy videos)
@@ -21,6 +22,8 @@ pnpm scrape       # tsx scripts/scrape.ts — one-shot scrape job
 pnpm rank         # tsx scripts/ranking.ts — print top videos
 pnpm recommend    # tsx scripts/recommend.ts — regenerate recommendation cache
 ```
+
+`postinstall` automatically runs `prisma generate` on `pnpm install` so the generated Prisma client stays in sync with `prisma/schema.prisma` (re-run manually with `pnpm exec prisma generate` after editing the schema).
 
 Standalone `tsx` scripts auto-load `.env` via a conditional `require("dotenv").config()` inside `src/lib/env.ts` (guarded by `NEXT_RUNTIME` check). Next.js handles env loading itself in dev/build/runtime — do not duplicate.
 
