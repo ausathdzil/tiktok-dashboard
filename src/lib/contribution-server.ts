@@ -9,6 +9,7 @@ import {
 
 export interface CreateDraftPlanOptions {
   campaignId: string;
+  brandId?: string | null;
   brandName: string;
   campaignName: string;
   totalAmount?: number | bigint | null;
@@ -23,6 +24,7 @@ export interface CreateDraftPlanOptions {
  */
 export async function createDraftContributionPlanForCampaign({
   campaignId,
+  brandId = null,
   brandName,
   campaignName,
   totalAmount = 0,
@@ -73,6 +75,7 @@ export async function createDraftContributionPlanForCampaign({
     data: {
       campaignId,
       title: planTitle,
+      brandId,
       brandName,
       totalAmount: BigInt(rawAmount),
       objective: DEFAULT_OBJECTIVE,

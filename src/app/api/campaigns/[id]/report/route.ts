@@ -16,6 +16,8 @@ export const GET = withAuth<{ id: string }>(
     const campaign = await prisma.campaign.findUnique({
       where: { id },
       include: {
+        brand: { select: { name: true } },
+        package: { select: { name: true } },
         videos: { orderBy: { postedAt: "desc" } },
       },
     });
@@ -80,10 +82,13 @@ export const GET = withAuth<{ id: string }>(
       };
     }
 
+    const resolvedBrandName = campaign.brand?.name ?? campaign.brandName;
+    const resolvedPackageType = campaign.package?.name ?? campaign.packageType;
+
     const data: CampaignReportData = {
-      brandName: campaign.brandName,
+      brandName: resolvedBrandName,
       campaignName: campaign.campaignName,
-      packageType: campaign.packageType,
+      packageType: resolvedPackageType,
       startDate: campaign.startDate.toISOString(),
       endDate: campaign.endDate.toISOString(),
       notes: campaign.notes,
@@ -123,7 +128,7 @@ export const GET = withAuth<{ id: string }>(
     log.info(
       {
         campaignId: id,
-        brand: campaign.brandName,
+        brand: resolvedBrandName,
         videoCount: data.videos.length,
         sparklinePoints: channelMetrics?.sparklineData.length ?? 0,
       },
@@ -131,7 +136,7 @@ export const GET = withAuth<{ id: string }>(
     );
 
     const filename =
-      campaign.brandName.replace(/[^a-z0-9]/gi, "_") +
+      resolvedBrandName.replace(/[^a-z0-9]/gi, "_") +
       "_" +
       campaign.campaignName.replace(/[^a-z0-9]/gi, "_") +
       "_Report.pdf";

@@ -12,7 +12,13 @@ export const POST = withAuth<{ id: string }>(
   async (_req: NextRequest, { params }) => {
     const { id } = await params;
 
-    const brief = await prisma.brief.findUnique({ where: { id } });
+    const brief = await prisma.brief.findUnique({
+      where: { id },
+      include: {
+        brand: { select: { id: true, name: true, logoUrl: true } },
+        package: { select: { id: true, name: true } },
+      },
+    });
 
     if (!brief) {
       return NextResponse.json({ error: "Brief not found" }, { status: 404 });
@@ -32,12 +38,19 @@ export const POST = withAuth<{ id: string }>(
       );
     }
 
+    const resolvedBrandName = brief.brand?.name ?? brief.brandName;
+    const resolvedBrandLogo = brief.brand?.logoUrl ?? null;
+    const resolvedPackageType = brief.package?.name ?? brief.packageType;
+
     const result = await prisma.$transaction(async (tx) => {
       const campaign = await tx.campaign.create({
         data: {
-          brandName: brief.brandName,
+          brandId: brief.brandId,
+          brandName: resolvedBrandName,
+          brandLogoUrl: resolvedBrandLogo,
           campaignName: brief.campaignName!,
-          packageType: brief.packageType,
+          packageId: brief.packageId,
+          packageType: resolvedPackageType,
           startDate: brief.startDate!,
           endDate: brief.endDate!,
           notes: brief.description,
@@ -55,7 +68,8 @@ export const POST = withAuth<{ id: string }>(
       // Auto-create draft Contribution Plan for this campaign
       const contributionPlan = await createDraftContributionPlanForCampaign({
         campaignId: campaign.id,
-        brandName: brief.brandName,
+        brandId: brief.brandId,
+        brandName: resolvedBrandName,
         campaignName: brief.campaignName!,
         totalAmount: brief.customPrice ?? 0,
         notes: brief.description ? `Brief: ${brief.description}` : null,
@@ -71,7 +85,8 @@ export const POST = withAuth<{ id: string }>(
         briefId: id,
         campaignId: result.campaign.id,
         contributionPlanId: result.contributionPlan.id,
-        brand: brief.brandName,
+        brandId: brief.brandId,
+        brand: resolvedBrandName,
       },
       "Converted brief to campaign and created draft contribution plan"
     );
