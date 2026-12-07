@@ -1,14 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma, Role } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import {
-  getSessionOrThrow,
-  handleAuthError,
-  requireRole,
-} from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 import { calculateEngagement, extractTikTokVideoId } from "@/lib/utils";
 
 const log = createLogger({ module: "api/inhouse" });
@@ -86,9 +82,9 @@ function serializeVideo(v: {
   };
 }
 
-export async function GET(req: NextRequest) {
-  try {
-    await getSessionOrThrow();
+export const GET = withAuth(
+  "inhouse:read",
+  async (req: NextRequest) => {
     const url = new URL(req.url);
     const parsed = queryParams.parse({
       month: url.searchParams.get("month"),
@@ -167,25 +163,13 @@ export async function GET(req: NextRequest) {
         avgEngagement,
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: "Validation failed", details: err.issues },
-        { status: 400 }
-      );
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to list inhouse videos");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to list inhouse videos" }
+);
 
-export async function POST(req: NextRequest) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const POST = withAuth(
+  "inhouse:write",
+  async (req: NextRequest) => {
     const body = await req.json();
     const parsed = createSchema.parse(body);
 
@@ -214,73 +198,66 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const video = await prisma.$transaction(async (tx) => {
-      const report = await tx.inhouseWeeklyReport.upsert({
-        where: {
-          weekNumber_month_year: {
+    try {
+      const video = await prisma.$transaction(async (tx) => {
+        const report = await tx.inhouseWeeklyReport.upsert({
+          where: {
+            weekNumber_month_year: {
+              weekNumber: parsed.weekNumber,
+              month: parsed.month,
+              year: parsed.year,
+            },
+          },
+          update: {},
+          create: {
             weekNumber: parsed.weekNumber,
             month: parsed.month,
             year: parsed.year,
           },
-        },
-        update: {},
-        create: {
-          weekNumber: parsed.weekNumber,
+        });
+
+        return tx.inhouseVideo.create({
+          data: {
+            tiktokUrl: parsed.tiktokUrl,
+            tiktokVideoId,
+            caption: parsed.caption ?? null,
+            weekNumber: parsed.weekNumber,
+            month: parsed.month,
+            year: parsed.year,
+            views: BigInt(parsed.views),
+            likes: BigInt(parsed.likes),
+            comments: BigInt(parsed.comments),
+            shares: BigInt(parsed.shares),
+            evaluation: parsed.evaluation ?? null,
+            postedAt: parsed.postedAt ? new Date(parsed.postedAt) : null,
+            weeklyReportId: report.id,
+          },
+        });
+      });
+
+      log.info(
+        {
+          id: video.id,
+          week: parsed.weekNumber,
           month: parsed.month,
           year: parsed.year,
         },
-      });
-
-      return tx.inhouseVideo.create({
-        data: {
-          tiktokUrl: parsed.tiktokUrl,
-          tiktokVideoId,
-          caption: parsed.caption ?? null,
-          weekNumber: parsed.weekNumber,
-          month: parsed.month,
-          year: parsed.year,
-          views: BigInt(parsed.views),
-          likes: BigInt(parsed.likes),
-          comments: BigInt(parsed.comments),
-          shares: BigInt(parsed.shares),
-          evaluation: parsed.evaluation ?? null,
-          postedAt: parsed.postedAt ? new Date(parsed.postedAt) : null,
-          weeklyReportId: report.id,
-        },
-      });
-    });
-
-    log.info(
-      {
-        id: video.id,
-        week: parsed.weekNumber,
-        month: parsed.month,
-        year: parsed.year,
-      },
-      "Created inhouse video"
-    );
-
-    return NextResponse.json({ success: true, video: serializeVideo(video) });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: "Validation failed", details: err.issues },
-        { status: 400 }
+        "Created inhouse video"
       );
+
+      return NextResponse.json({ success: true, video: serializeVideo(video) });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        return NextResponse.json(
+          { error: "Video sudah ada di week ini." },
+          { status: 400 }
+        );
+      }
+      throw err;
     }
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === "P2002"
-    ) {
-      return NextResponse.json(
-        { error: "Video sudah ada di week ini." },
-        { status: 400 }
-      );
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to create inhouse video");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to create inhouse video" }
+);

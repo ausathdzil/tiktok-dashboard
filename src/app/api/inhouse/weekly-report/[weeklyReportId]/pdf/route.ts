@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { renderToStream } from "@react-pdf/renderer";
-import { Role } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, handleAuthError } from "@/lib/auth-helpers";
+import { can, withAuth } from "@/lib/authz";
 import {
   InhouseWeeklyReportPDF,
   InhouseWeeklyReportData,
@@ -27,12 +26,9 @@ const MONTH_SLUGS = [
   "desember",
 ];
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ weeklyReportId: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
+export const GET = withAuth<{ weeklyReportId: string }>(
+  "inhouse:read",
+  async (_req: NextRequest, { session, params }) => {
     const { weeklyReportId } = await params;
 
     const report = await prisma.inhouseWeeklyReport.findUnique({
@@ -82,10 +78,8 @@ export async function GET(
     const pdfStream = await renderToStream(InhouseWeeklyReportPDF({ data }));
 
     // Keputusan akses: VIEWER boleh mengunduh PDF (read-only), tapi GET tidak
-    // boleh menulis ke DB untuk VIEWER. generatedAt hanya diupdate ADMIN/EDITOR.
-    const canWrite =
-      session.user.role === Role.ADMIN || session.user.role === Role.EDITOR;
-    if (canWrite) {
+    // boleh menulis ke DB untuk VIEWER. generatedAt hanya diupdate oleh role inhouse:write.
+    if (can(session.user.role, "inhouse:write")) {
       await prisma.inhouseWeeklyReport.update({
         where: { id: weeklyReportId },
         data: { generatedAt: new Date() },
@@ -119,11 +113,6 @@ export async function GET(
         "Content-Disposition": 'attachment; filename="' + filename + '"',
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to generate inhouse PDF");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to generate inhouse PDF" }
+);

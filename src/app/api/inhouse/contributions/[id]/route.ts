@@ -1,18 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getSessionOrThrow, requireRole, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 import { createLogger } from "@/lib/logger";
 import { calculateContribution } from "@/lib/contribution-template";
 
 const log = createLogger({ module: "api/inhouse/contributions/[id]" });
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await getSessionOrThrow();
+export const GET = withAuth<{ id: string }>(
+  "contribution:read",
+  async (_req: NextRequest, { params }) => {
     const { id } = await params;
 
     const plan = await prisma.contributionPlan.findUnique({
@@ -67,22 +63,13 @@ export async function GET(
       },
       calculation,
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to get contribution plan");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to get contribution plan" }
+);
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const PUT = withAuth<{ id: string }>(
+  "contribution:write",
+  async (req: NextRequest, { params }) => {
     const { id } = await params;
     const body = await req.json();
 
@@ -279,22 +266,17 @@ export async function PUT(
       },
       calculation,
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to update contribution plan");
-    return NextResponse.json({ error: msg }, { status: 500 });
+  },
+  {
+    log,
+    errorMessage: "Failed to update contribution plan",
+    notFoundMessage: "Contribution plan tidak ditemukan",
   }
-}
+);
 
-export async function DELETE(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const DELETE = withAuth<{ id: string }>(
+  "contribution:delete",
+  async (_req: NextRequest, { params }) => {
     const { id } = await params;
 
     await prisma.contributionPlan.delete({
@@ -303,11 +285,10 @@ export async function DELETE(
 
     log.info({ planId: id }, "Deleted contribution plan");
     return NextResponse.json({ success: true });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to delete contribution plan");
-    return NextResponse.json({ error: msg }, { status: 500 });
+  },
+  {
+    log,
+    errorMessage: "Failed to delete contribution plan",
+    notFoundMessage: "Contribution plan tidak ditemukan",
   }
-}
+);

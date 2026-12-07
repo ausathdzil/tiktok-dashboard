@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, requireRole, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 
 const log = createLogger({ module: "api/briefs/[id]" });
 
@@ -41,12 +40,9 @@ const patchSchema = z.object({
   brandNotes: z.string().max(5000).nullable().optional(),
 });
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await getSessionOrThrow();
+export const GET = withAuth<{ id: string }>(
+  "brief:read",
+  async (_req: NextRequest, { params }) => {
     const { id } = await params;
 
     const brief = await prisma.brief.findUnique({
@@ -79,22 +75,13 @@ export async function GET(
           : null,
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to get brief");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to get brief" }
+);
 
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const PATCH = withAuth<{ id: string }>(
+  "brief:write",
+  async (req: NextRequest, { params }) => {
     const { id } = await params;
     const body = await req.json();
     const parsed = patchSchema.parse(body);
@@ -139,43 +126,17 @@ export async function PATCH(
         updatedAt: brief.updatedAt.toISOString(),
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
-      return NextResponse.json({ error: "Brief not found" }, { status: 404 });
-    }
-    if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: "Validation failed", details: err.issues },
-        { status: 400 }
-      );
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to update brief");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to update brief", notFoundMessage: "Brief not found" }
+);
 
-export async function DELETE(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const DELETE = withAuth<{ id: string }>(
+  "brief:delete",
+  async (_req: NextRequest, { params }) => {
     const { id } = await params;
     await prisma.brief.delete({ where: { id } });
     log.info({ id }, "Deleted brief");
     return NextResponse.json({ success: true });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
-      return NextResponse.json({ error: "Brief not found" }, { status: 404 });
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to delete brief");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to delete brief", notFoundMessage: "Brief not found" }
+);

@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Role } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, requireRole, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 import { createDraftContributionPlanForCampaign } from "@/lib/contribution-server";
 
 const log = createLogger({ module: "api/campaigns" });
@@ -21,9 +20,9 @@ const campaignSchema = z.object({
   notes: z.string().max(2000).nullable().optional(),
 });
 
-export async function GET() {
-  try {
-    await getSessionOrThrow();
+export const GET = withAuth(
+  "campaign:read",
+  async () => {
     const campaigns = await prisma.campaign.findMany({
       include: {
         _count: { select: { videos: true } },
@@ -34,32 +33,26 @@ export async function GET() {
 
     return NextResponse.json({
       campaigns: campaigns.map((c) => ({
-          id: c.id,
-          brandName: c.brandName,
-          brandLogoUrl: c.brandLogoUrl,
-          campaignName: c.campaignName,
-          packageType: c.packageType,
-          startDate: c.startDate.toISOString(),
-          endDate: c.endDate.toISOString(),
-          notes: c.notes,
-          videoCount: c._count.videos,
-          createdAt: c.createdAt.toISOString(),
-          contributionPlan: c.contributionPlan,
+        id: c.id,
+        brandName: c.brandName,
+        brandLogoUrl: c.brandLogoUrl,
+        campaignName: c.campaignName,
+        packageType: c.packageType,
+        startDate: c.startDate.toISOString(),
+        endDate: c.endDate.toISOString(),
+        notes: c.notes,
+        videoCount: c._count.videos,
+        createdAt: c.createdAt.toISOString(),
+        contributionPlan: c.contributionPlan,
       })),
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to list campaigns");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to list campaigns" }
+);
 
-export async function POST(req: NextRequest) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const POST = withAuth(
+  "campaign:write",
+  async (req: NextRequest) => {
     const body = await req.json();
     const parsed = campaignSchema.parse(body);
 
@@ -118,17 +111,6 @@ export async function POST(req: NextRequest) {
         totalAmount: Number(result.contributionPlan.totalAmount),
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: "Validation failed", details: err.issues },
-        { status: 400 }
-      );
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to create campaign");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to create campaign" }
+);

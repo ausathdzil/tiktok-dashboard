@@ -3,6 +3,7 @@ import { runScrape } from "@/lib/scrape";
 import { generateAndSaveRecommendations } from "@/lib/recommendations";
 import { env } from "@/lib/env";
 import { createLogger } from "@/lib/logger";
+import { GENERIC_SERVER_ERROR, verifyBearerToken } from "@/lib/authz";
 
 const log = createLogger({ module: "api/cron" });
 
@@ -10,11 +11,10 @@ const log = createLogger({ module: "api/cron" });
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
-  // Verify Vercel Cron secret atau manual secret
+  // Verify Vercel Cron secret atau manual secret (constant-time comparison)
   const authHeader = req.headers.get("authorization");
-  const expectedToken = `Bearer ${env.CRON_SECRET}`;
 
-  if (authHeader !== expectedToken) {
+  if (!verifyBearerToken(authHeader, env.CRON_SECRET)) {
     log.warn({ ip: req.headers.get("x-forwarded-for") }, "Unauthorized cron call");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -33,10 +33,11 @@ export async function GET(req: NextRequest) {
       ...scrapeResult,
     });
   } catch (err) {
-    log.error({ error: String(err) }, "Cron job failed");
+    const msg = err instanceof Error ? err.message : String(err);
+    log.error({ error: msg }, "Cron job failed");
     return NextResponse.json(
       {
-        error: err instanceof Error ? err.message : "Cron failed",
+        error: GENERIC_SERVER_ERROR,
         timestamp: new Date().toISOString(),
       },
       { status: 500 }

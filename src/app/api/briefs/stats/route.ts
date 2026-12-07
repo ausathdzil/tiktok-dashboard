@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
-import { getSessionOrThrow, handleAuthError } from "@/lib/auth-helpers";
+import { createLogger } from "@/lib/logger";
+import { withAuth } from "@/lib/authz";
 
-export async function GET() {
-  try {
-    await getSessionOrThrow();
+const log = createLogger({ module: "api/briefs/stats" });
+
+export const GET = withAuth(
+  "brief:read",
+  async () => {
     const active = await prisma.brief.count({
       where: {
         status: {
@@ -15,10 +18,6 @@ export async function GET() {
     });
 
     return NextResponse.json({ active });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: msg, active: 0 }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to count active briefs" }
+);

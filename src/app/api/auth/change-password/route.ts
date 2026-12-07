@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 
 const log = createLogger({ module: "api/auth/change-password" });
 
@@ -19,9 +19,9 @@ const schema = z
     path: ["confirmPassword"],
   });
 
-export async function POST(req: NextRequest) {
-  try {
-    const session = await getSessionOrThrow();
+export const POST = withAuth(
+  "account:changePassword",
+  async (req: NextRequest, { session }) => {
     // session.user.id berasal dari JWT yang kita populate sendiri — kalau
     // missing artinya token stale (session callback sebenarnya sudah handle,
     // tapi defensive di sini juga).
@@ -60,18 +60,10 @@ export async function POST(req: NextRequest) {
 
     log.info({ email: user.email }, "change-password: success");
     return NextResponse.json({ message: "Password berhasil diubah" });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    if (err instanceof z.ZodError) {
-      const first = err.issues[0];
-      return NextResponse.json(
-        { error: first?.message ?? "Validation failed", details: err.issues },
-        { status: 400 }
-      );
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to change password");
-    return NextResponse.json({ error: msg }, { status: 500 });
+  },
+  {
+    log,
+    errorMessage: "Failed to change password",
+    useFirstZodMessage: true,
   }
-}
+);

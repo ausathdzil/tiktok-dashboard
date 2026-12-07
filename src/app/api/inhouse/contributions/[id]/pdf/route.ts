@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Role } from "@prisma/client";
 import { renderToStream } from "@react-pdf/renderer";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, requireRole, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 import {
   ContributionPlanReportPDF,
   ContributionPlanReportData,
@@ -31,13 +30,9 @@ function parseProductionCostSplits(value: unknown): ProductionCostSplit[] {
   });
 }
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const GET = withAuth<{ id: string }>(
+  "contribution:write",
+  async (_req: NextRequest, { params }) => {
     const { id } = await params;
 
     const plan = await prisma.contributionPlan.findUnique({
@@ -150,11 +145,6 @@ export async function GET(
         "Content-Disposition": `attachment; filename="${filename}"`,
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to generate contribution PDF");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to generate contribution PDF" }
+);
