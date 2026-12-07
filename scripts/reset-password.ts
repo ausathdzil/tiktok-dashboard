@@ -13,9 +13,12 @@ import { Writable } from "stream";
 import bcrypt from "bcryptjs";
 
 import { PrismaClient } from "@prisma/client";
+import {
+  isPasswordLengthValid,
+  MIN_PASSWORD_LENGTH,
+} from "../src/lib/password-policy";
 
 const prisma = new PrismaClient();
-const MIN_PASSWORD_LENGTH = 6;
 
 // Writable yang silently absorb byte — dipakai supaya readline tidak echo
 // karakter password yang sedang diketik ke terminal.
@@ -76,7 +79,7 @@ async function main() {
         skipped.push({ name: u.name, email: u.email });
         break;
       }
-      if (pw1.length < MIN_PASSWORD_LENGTH) {
+      if (!isPasswordLengthValid(pw1)) {
         console.log(`  ⚠  Minimum ${MIN_PASSWORD_LENGTH} karakter, coba lagi.`);
         continue;
       }
@@ -88,7 +91,7 @@ async function main() {
       const passwordHash = await bcrypt.hash(pw1, 10);
       await prisma.user.update({
         where: { id: u.id },
-        data: { passwordHash },
+        data: { passwordHash, mustChangePassword: false },
       });
       console.log(`  ✅ Password ${u.name} berhasil diupdate`);
       updated.push({ name: u.name, email: u.email });

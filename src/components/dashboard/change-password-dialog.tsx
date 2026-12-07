@@ -15,8 +15,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-
-const MIN_PASSWORD_LENGTH = 8;
+import {
+  isPasswordLengthValid,
+  MIN_PASSWORD_LENGTH,
+} from "@/lib/password-policy";
 
 interface PasswordFieldProps {
   id: string;
@@ -92,7 +94,7 @@ export function ChangePasswordDialog({
       setError("Password lama wajib diisi");
       return;
     }
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+    if (!isPasswordLengthValid(newPassword)) {
       setError(`Password baru minimal ${MIN_PASSWORD_LENGTH} karakter`);
       return;
     }

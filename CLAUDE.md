@@ -79,7 +79,7 @@ All metric columns are `BigInt`. Convert with `serializeBigInts()` / `bigintToNu
 
 ### Env validation
 
-`src/lib/env.ts` parses `process.env` with Zod at import time and throws on failure. `CRON_SECRET` and `REFRESH_SECRET` must be ≥32 chars. Add new env vars to the schema there — referencing `process.env.X` directly elsewhere bypasses validation.
+`src/lib/env.ts` parses `process.env` with Zod at import time and throws on failure. `CRON_SECRET` and `NEXTAUTH_SECRET` must be ≥32 chars. Add new env vars to the schema there — referencing `process.env.X` directly elsewhere bypasses validation.
 
 ## Project conventions worth keeping
 

@@ -1,5 +1,5 @@
 import { PrismaClient, Role, StaffType } from "@prisma/client";
-import { randomUUID } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import {
   cleanDisplayName,
@@ -8,6 +8,10 @@ import {
   DEFAULT_TEAM_ROLES,
   normalizeMasterName,
 } from "../src/lib/master-data-normalize";
+import {
+  isPasswordLengthValid,
+  MIN_PASSWORD_LENGTH,
+} from "../src/lib/password-policy";
 
 const prisma = new PrismaClient();
 
@@ -18,7 +22,30 @@ const SEED_USERS: Array<{ email: string; name: string; role: Role }> = [
   { email: "aqza@cautools.com", name: "Aqza", role: Role.VIEWER },
 ];
 
-const DEFAULT_PASSWORD = "gantibro123";
+export function assertSeedAllowed(
+  env: Record<string, string | undefined> = process.env
+): void {
+  if (env.NODE_ENV === "production" && env.ALLOW_PRODUCTION_SEED !== "true") {
+    throw new Error(
+      "Refusing to run prisma/seed.ts when NODE_ENV=production unless ALLOW_PRODUCTION_SEED=true"
+    );
+  }
+}
+
+export function resolveSeedPassword(
+  env: Record<string, string | undefined> = process.env
+): string {
+  const configured = env.SEED_DEFAULT_PASSWORD;
+  if (configured && configured.length > 0) {
+    if (!isPasswordLengthValid(configured)) {
+      throw new Error(
+        `SEED_DEFAULT_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters`
+      );
+    }
+    return configured;
+  }
+  return randomBytes(18).toString("base64url");
+}
 
 // Helper: random int dalam range
 const rand = (min: number, max: number) =>
@@ -56,13 +83,20 @@ const SAMPLE_CAPTIONS = [
 ];
 
 async function seedUsers() {
-  const passwordHash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
+  const seedPassword = resolveSeedPassword();
+  const passwordHash = await bcrypt.hash(seedPassword, 10);
 
   for (const u of SEED_USERS) {
     const user = await prisma.user.upsert({
       where: { email: u.email },
       update: { name: u.name, role: u.role },
-      create: { email: u.email, name: u.name, role: u.role, passwordHash },
+      create: {
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        passwordHash,
+        mustChangePassword: true,
+      },
     });
 
     // Pastikan setiap User memiliki tepat satu Staff (relasi 1:1) tanpa bentrok normalizedName
@@ -127,11 +161,12 @@ async function seedUsers() {
   }
 
   console.log(
-    `✅ Upserted ${SEED_USERS.length} users + 1:1 Staff + default master data (default password: "${DEFAULT_PASSWORD}")`
+    `✅ Upserted ${SEED_USERS.length} users + 1:1 Staff + default master data`
   );
 }
 
 async function main() {
+  assertSeedAllowed();
   console.log("🌱 Seeding...");
 
   await seedUsers();
@@ -213,11 +248,20 @@ async function main() {
   console.log(`✅ Seeded ${videoCount} videos, ${snapshotCount} snapshots`);
 }
 
-main()
-  .catch((e) => {
-    console.error("❌ Seed failed:", e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+const isDirectExecution =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  process.argv.some(
+    (arg) => arg.endsWith("seed.ts") || arg.endsWith("seed.js")
+  );
+
+if (isDirectExecution) {
+  main()
+    .catch((e) => {
+      console.error("❌ Seed failed:", e);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}

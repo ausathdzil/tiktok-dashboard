@@ -15,9 +15,18 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  DEFAULT_LOGIN_REDIRECT,
+  sanitizeCallbackUrl,
+} from "@/lib/safe-callback-url";
 
-export function LoginForm() {
+export function LoginForm({
+  callbackUrl = DEFAULT_LOGIN_REDIRECT,
+}: {
+  callbackUrl?: string;
+}) {
   const router = useRouter();
+  const safeTarget = sanitizeCallbackUrl(callbackUrl);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -28,20 +37,37 @@ export function LoginForm() {
     setError(null);
     setLoading(true);
 
-    const result = await signIn("credentials", {
-      email,
-      password,
-      redirect: false,
-    });
+    try {
+      const result = await signIn("credentials", {
+        email,
+        password,
+        redirect: false,
+        callbackUrl: safeTarget,
+      });
 
-    if (result?.error) {
-      setError("Email atau password salah");
+      if (result?.status === 429) {
+        setError("Terlalu banyak percobaan login. Coba lagi nanti.");
+        setLoading(false);
+        return;
+      }
+
+      if (result?.error || result?.ok === false) {
+        const msg = result?.error ?? "";
+        if (msg.includes("429") || msg.toLowerCase().includes("rate")) {
+          setError("Terlalu banyak percobaan login. Coba lagi nanti.");
+        } else {
+          setError("Email atau password salah");
+        }
+        setLoading(false);
+        return;
+      }
+
+      router.push(safeTarget);
+      router.refresh();
+    } catch {
+      setError("Gagal menghubungi server. Coba lagi.");
       setLoading(false);
-      return;
     }
-
-    router.push("/dashboard/campaigns");
-    router.refresh();
   }
 
   return (

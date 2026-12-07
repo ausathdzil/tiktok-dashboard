@@ -5,13 +5,14 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { withAuth } from "@/lib/authz";
+import { newPasswordSchema } from "@/lib/password-policy";
 
 const log = createLogger({ module: "api/auth/change-password" });
 
 const schema = z
   .object({
     currentPassword: z.string().min(1, "Password lama wajib diisi"),
-    newPassword: z.string().min(8, "Password baru minimal 8 karakter"),
+    newPassword: newPasswordSchema,
     confirmPassword: z.string().min(1, "Konfirmasi password wajib diisi"),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {
@@ -55,7 +56,7 @@ export const POST = withAuth(
     const newHash = await bcrypt.hash(parsed.newPassword, 10);
     await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash: newHash },
+      data: { passwordHash: newHash, mustChangePassword: false },
     });
 
     log.info({ email: user.email }, "change-password: success");
