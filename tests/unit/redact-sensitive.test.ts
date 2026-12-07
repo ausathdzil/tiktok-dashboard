@@ -128,8 +128,12 @@ describe("redact helpers (#15)", () => {
       totalDistributedAmount: 5_000_000,
       memberResults: [
         {
+          memberId: "m1",
+          staffId: "s1",
           name: "Juan",
           userId: "u1",
+          teamRoleId: null,
+          teamRoleName: null,
           percentage: 100,
           feeFromPercentage: 4_500_000,
           productionCost: 500_000,
@@ -145,8 +149,12 @@ describe("redact helpers (#15)", () => {
       unallocatedPercentage: 0,
       memberResults: [
         {
+          memberId: "m1",
+          staffId: "s1",
           name: "Juan",
           userId: "u1",
+          teamRoleId: null,
+          teamRoleName: null,
           percentage: 100,
           breakdown: [{ taskTitle: "Shooting", taskWeight: 100, shareWeight: 100 }],
         },
@@ -291,9 +299,9 @@ describe("API sensitive data redaction (#15)", () => {
   it("GET /api/inhouse/contributions & [id] redact financial fields for VIEWER, preserve for ADMIN/EDITOR", async () => {
     const samplePlan = {
       id: "cp-1",
+      campaignId: null,
       title: "Plan Ramadan",
       brandId: "brand-1",
-      brandName: "Acme",
       brand: { id: "brand-1", name: "Acme", isActive: true },
       totalAmount: BigInt(10_000_000),
       objective: "Obj",
@@ -304,25 +312,45 @@ describe("API sensitive data redaction (#15)", () => {
       date: now,
       createdAt: now,
       updatedAt: now,
-      members: [{ id: "m-1", name: "Juan", role: "Creator", userId: "u-1" }],
+      members: [
+        {
+          id: "m-1",
+          planId: "cp-1",
+          staffId: "s-1",
+          userId: "u-1",
+          teamRoleId: "tr-1",
+          staff: { id: "s-1", name: "Juan", type: "INTERNAL", isActive: true, userId: "u-1" },
+          teamRole: { id: "tr-1", name: "Creator", isActive: true },
+        },
+      ],
       tasks: [
         {
           id: "t-1",
+          planId: "cp-1",
           orderNumber: 1,
           title: "Shooting",
           weight: 100,
           details: "",
           isAllTeam: false,
-          assignees: ["Juan"],
+          taskAssignees: [{ memberId: "m-1" }],
           notes: "",
         },
       ],
       productionCosts: [
         {
           id: "pc-1",
+          planId: "cp-1",
           notes: "Transport",
           totalAmount: BigInt(1_000_000),
-          splits: [{ memberName: "Juan", amount: 1_000_000, notes: "Bensin" }],
+          costSplits: [
+            {
+              id: "pcs-1",
+              memberId: "m-1",
+              amount: BigInt(1_000_000),
+              notes: "Bensin",
+              member: { id: "m-1", staff: { name: "Juan" } },
+            },
+          ],
           createdAt: now,
           updatedAt: now,
         },
@@ -372,7 +400,7 @@ describe("API sensitive data redaction (#15)", () => {
 
   it("enforces finalized DELETE matrix (#15 Opsi B): ADMIN & EDITOR allowed, VIEWER 403", async () => {
     mockPrisma.brief.delete.mockResolvedValue({});
-    mockPrisma.campaign.findUnique.mockResolvedValue({ id: "c-1", brandName: "Acme" });
+    mockPrisma.campaign.findUnique.mockResolvedValue({ id: "c-1", brand: { name: "Acme" } });
     mockPrisma.campaign.delete.mockResolvedValue({});
     mockPrisma.contributionPlan.delete.mockResolvedValue({});
 

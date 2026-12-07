@@ -8,27 +8,13 @@ import {
   ContributionPlanReportPDF,
   ContributionPlanReportData,
 } from "@/components/pdf/ContributionPlanReport";
-import { calculateContribution, type ProductionCostSplit } from "@/lib/contribution-template";
+import {
+  calculateContributionForPlan,
+  CONTRIBUTION_PLAN_INCLUDE,
+  serializeContributionPlan,
+} from "@/lib/contribution-server";
 
 const log = createLogger({ module: "api/inhouse/contributions/[id]/pdf" });
-
-function parseProductionCostSplits(value: unknown): ProductionCostSplit[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
-    const split = item as Record<string, unknown>;
-    if (
-      typeof split.memberName !== "string" ||
-      typeof split.amount !== "number" ||
-      !Number.isFinite(split.amount)
-    ) return [];
-    return [{
-      memberName: split.memberName,
-      amount: split.amount,
-      notes: typeof split.notes === "string" ? split.notes : undefined,
-    }];
-  });
-}
 
 export const GET = withAuth<{ id: string }>(
   "contribution:write",
@@ -37,12 +23,7 @@ export const GET = withAuth<{ id: string }>(
 
     const plan = await prisma.contributionPlan.findUnique({
       where: { id },
-      include: {
-        brand: { select: { name: true } },
-        members: { orderBy: { name: "asc" } },
-        tasks: { orderBy: { orderNumber: "asc" } },
-        productionCosts: { orderBy: { createdAt: "asc" } },
-      },
+      include: CONTRIBUTION_PLAN_INCLUDE,
     });
 
     if (!plan) {
@@ -52,51 +33,32 @@ export const GET = withAuth<{ id: string }>(
       );
     }
 
-    const totalAmount = Number(plan.totalAmount);
-    const serializedProductionCosts = (plan.productionCosts || []).map((c) => ({
-      id: c.id,
-      notes: c.notes || "",
-      totalAmount: Number(c.totalAmount),
-      splits: parseProductionCostSplits(c.splits),
-      createdAt: c.createdAt.toISOString(),
-      updatedAt: c.updatedAt.toISOString(),
-    }));
-
-    const calculation = calculateContribution(
-      totalAmount,
-      plan.members.map((m) => ({ name: m.name, userId: m.userId })),
-      plan.tasks.map((t) => ({
-        title: t.title,
-        weight: t.weight,
-        isAllTeam: t.isAllTeam,
-        assignees: t.assignees,
-      })),
-      serializedProductionCosts
-    );
+    const serializedPlan = serializeContributionPlan(plan);
+    const calculation = calculateContributionForPlan(serializedPlan);
 
     const channelConfig = await prisma.channelConfig.findFirst({
       orderBy: { updatedAt: "desc" },
     });
 
     const pdfData: ContributionPlanReportData = {
-      title: plan.title,
-      brandName: plan.brand?.name ?? plan.brandName,
-      totalAmount,
-      objective: plan.objective,
-      planType: plan.planType,
-      howTo: plan.howTo,
-      notes: plan.notes,
-      date: plan.date ? plan.date.toISOString() : new Date().toISOString(),
-      status: plan.status || "ACTIVE",
+      title: serializedPlan.title,
+      brandName: serializedPlan.brandName,
+      totalAmount: serializedPlan.totalAmount,
+      objective: serializedPlan.objective,
+      planType: serializedPlan.planType,
+      howTo: serializedPlan.howTo,
+      notes: serializedPlan.notes,
+      date: serializedPlan.date || new Date().toISOString(),
+      status: serializedPlan.status || "ACTIVE",
       channelConfig: {
         channelName: channelConfig?.channelName || "Circle Anak UPN",
         channelHandle: channelConfig?.channelHandle || "@abangabanganthis",
       },
-      members: plan.members.map((m) => ({
+      members: serializedPlan.members.map((m) => ({
         name: m.name,
-        role: m.role,
+        role: m.teamRoleName,
       })),
-      tasks: plan.tasks.map((t) => ({
+      tasks: serializedPlan.tasks.map((t) => ({
         orderNumber: t.orderNumber,
         title: t.title,
         weight: t.weight,
@@ -105,10 +67,14 @@ export const GET = withAuth<{ id: string }>(
         assignees: t.assignees,
         notes: t.notes,
       })),
-      productionCosts: serializedProductionCosts.map((c) => ({
+      productionCosts: serializedPlan.productionCosts.map((c) => ({
         notes: c.notes,
         totalAmount: c.totalAmount,
-        splits: c.splits,
+        splits: c.splits.map((s) => ({
+          memberName: s.memberName || "Vendor / Eksternal",
+          amount: s.amount,
+          notes: s.notes,
+        })),
       })),
       calculation: {
         totalProductionCost: calculation.totalProductionCost,

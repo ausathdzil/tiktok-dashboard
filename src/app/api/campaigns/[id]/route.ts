@@ -20,7 +20,6 @@ export const GET = withAuth<{ id: string }>(
         brief: {
           select: {
             id: true,
-            brandName: true,
             brand: { select: { name: true } },
             status: true,
             inquiryDate: true,
@@ -48,13 +47,13 @@ export const GET = withAuth<{ id: string }>(
     return NextResponse.json({
       campaign: {
         ...campaign,
-        brandName: campaign.brand?.name ?? campaign.brandName,
-        brandLogoUrl: campaign.brand?.logoUrl ?? campaign.brandLogoUrl,
-        packageType: campaign.package?.name ?? campaign.packageType,
+        brandName: campaign.brand.name,
+        brandLogoUrl: campaign.brand.logoUrl ?? campaign.brandLogoUrl,
+        packageType: campaign.package?.name ?? null,
         brief: campaign.brief
           ? {
               id: campaign.brief.id,
-              brandName: campaign.brief.brand?.name ?? campaign.brief.brandName,
+              brandName: campaign.brief.brand.name,
               status: campaign.brief.status,
               inquiryDate: campaign.brief.inquiryDate,
             }
@@ -98,7 +97,7 @@ export const DELETE = withAuth<{ id: string }>(
 
     const campaign = await prisma.campaign.findUnique({
       where: { id },
-      select: { id: true, brandName: true },
+      select: { id: true, brand: { select: { name: true } } },
     });
 
     if (!campaign) {
@@ -119,7 +118,7 @@ export const DELETE = withAuth<{ id: string }>(
     });
 
     log.info(
-      { id, brand: campaign.brandName, shouldDeletePlan, deletedPlanCount },
+      { id, brand: campaign.brand.name, shouldDeletePlan, deletedPlanCount },
       "Deleted campaign"
     );
 

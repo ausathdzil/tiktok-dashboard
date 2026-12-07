@@ -60,8 +60,12 @@ export function redactContributionPlan<
 }
 
 export interface RedactedMemberCalculation {
+  memberId: string;
+  staffId?: string | null;
   name: string;
   userId?: string | null;
+  teamRoleId?: string | null;
+  teamRoleName?: string | null;
   percentage: number;
   breakdown: ContributionCalculationResult["memberResults"][number]["breakdown"];
 }
@@ -87,8 +91,12 @@ export function redactContributionCalculation(
     totalAllocatedPercentage: calculation.totalAllocatedPercentage,
     unallocatedPercentage: calculation.unallocatedPercentage,
     memberResults: calculation.memberResults.map((m) => ({
+      memberId: m.memberId,
+      staffId: m.staffId ?? null,
       name: m.name,
-      userId: m.userId,
+      userId: m.userId ?? null,
+      teamRoleId: m.teamRoleId ?? null,
+      teamRoleName: m.teamRoleName ?? null,
       percentage: m.percentage,
       breakdown: m.breakdown,
     })),

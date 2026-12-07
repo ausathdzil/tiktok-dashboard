@@ -60,23 +60,35 @@ const {
       upsert: vi.fn(),
       update: vi.fn(),
     },
+    staff: {
+      findMany: vi.fn(),
+    },
+    teamRole: {
+      findMany: vi.fn(),
+      count: vi.fn(),
+    },
     contributionPlan: {
       findMany: vi.fn(),
       findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
       deleteMany: vi.fn(),
     },
     contributionPlanMember: {
+      create: vi.fn(),
+      update: vi.fn(),
       deleteMany: vi.fn(),
       createMany: vi.fn(),
     },
     contributionTask: {
+      create: vi.fn(),
       deleteMany: vi.fn(),
       createMany: vi.fn(),
     },
     contributionProductionCost: {
+      create: vi.fn(),
       deleteMany: vi.fn(),
       createMany: vi.fn(),
     },
@@ -129,9 +141,13 @@ vi.mock("@/lib/csv-overview-import", async (importOriginal) => {
     importDailyMetrics: mockImportDailyMetrics,
   };
 });
-vi.mock("@/lib/contribution-server", () => ({
-  createDraftContributionPlanForCampaign: mockCreateDraftPlan,
-}));
+vi.mock("@/lib/contribution-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/contribution-server")>();
+  return {
+    ...actual,
+    createDraftContributionPlanForCampaign: mockCreateDraftPlan,
+  };
+});
 vi.mock("bcryptjs", () => ({
   default: {
     compare: mockBcryptCompare,
@@ -300,16 +316,51 @@ function resetMocksForSuccess() {
     updatedAt: new Date("2026-05-01T00:00:00Z"),
   });
 
+  const now = new Date("2026-05-01T00:00:00Z");
+  mockPrisma.staff.findMany.mockResolvedValue([]);
+  mockPrisma.teamRole.findMany.mockResolvedValue([]);
+  mockPrisma.teamRole.count.mockResolvedValue(0);
+
   mockPrisma.contributionPlan.findMany.mockResolvedValue([]);
   mockPrisma.contributionPlan.findUnique.mockResolvedValue(null);
   mockPrisma.contributionPlan.create.mockResolvedValue({
     id: "cp-1",
+    campaignId: null,
     title: "Plan",
+    brandId: null,
     totalAmount: BigInt(1000000),
+    objective: null,
+    planType: null,
+    howTo: null,
+    notes: null,
+    date: now,
+    status: "ACTIVE",
+    createdAt: now,
+    updatedAt: now,
+  });
+  mockPrisma.contributionPlan.findUniqueOrThrow.mockResolvedValue({
+    id: "cp-1",
+    campaignId: null,
+    title: "Plan",
+    brandId: null,
+    brand: null,
+    totalAmount: BigInt(1000000),
+    objective: null,
+    planType: null,
+    howTo: null,
+    notes: null,
+    date: now,
+    status: "ACTIVE",
+    createdAt: now,
+    updatedAt: now,
     members: [],
     tasks: [],
+    productionCosts: [],
   });
   mockPrisma.contributionPlan.delete.mockResolvedValue({});
+  mockPrisma.contributionTask.create.mockResolvedValue({ id: "task-1" });
+  mockPrisma.contributionPlanMember.create.mockResolvedValue({ id: "mem-1" });
+  mockPrisma.contributionProductionCost.create.mockResolvedValue({ id: "pc-1" });
 
   mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => unknown) =>
     fn(mockPrisma)

@@ -82,8 +82,8 @@ export const GET = withAuth<{ id: string }>(
       };
     }
 
-    const resolvedBrandName = campaign.brand?.name ?? campaign.brandName;
-    const resolvedPackageType = campaign.package?.name ?? campaign.packageType;
+    const resolvedBrandName = campaign.brand.name;
+    const resolvedPackageType = campaign.package?.name ?? null;
 
     const data: CampaignReportData = {
       brandName: resolvedBrandName,

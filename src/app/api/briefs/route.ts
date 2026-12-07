@@ -79,7 +79,6 @@ export const GET = withAuth(
           select: {
             id: true,
             campaignName: true,
-            brandName: true,
             brand: { select: { name: true } },
           },
         },
@@ -98,22 +97,21 @@ export const GET = withAuth(
         return redactBrief(
           {
             ...b,
-            // Baca nama terkini dari master relation terlebih dahulu (fallback ke kolom legacy)
-            brandName: b.brand?.name ?? b.brandName,
-            brandContact: b.contact ? formatBrandContactDisplay(b.contact) : b.brandContact,
-            source: b.leadSource?.name ?? b.source,
-            packageType: b.package?.name ?? b.packageType,
+            brandName: b.brand.name,
+            brandContact: b.contact ? formatBrandContactDisplay(b.contact) : null,
+            source: b.leadSource?.name ?? null,
+            packageType: b.package?.name ?? null,
             assignedTo:
               staffAssignees.length > 0
                 ? staffAssignees.map((s) => s.name).join(", ")
-                : b.assignedTo,
+                : null,
             staffIds: staffAssignees.map((s) => s.id),
             staffAssignees,
             campaign: b.campaign
               ? {
                   id: b.campaign.id,
                   campaignName: b.campaign.campaignName,
-                  brandName: b.campaign.brand?.name ?? b.campaign.brandName,
+                  brandName: b.campaign.brand.name,
                 }
               : null,
             inquiryDate: b.inquiryDate.toISOString(),
@@ -152,18 +150,10 @@ export const POST = withAuth(
 
       const brief = await prisma.brief.create({
         data: {
-          // FK master data
           brandId: brand.id,
           brandContactId: contact?.id ?? null,
           leadSourceId: leadSource?.id ?? null,
           packageId: pkg?.id ?? null,
-          // Dual-write kolom string legacy selama fase transisi (#7)
-          brandName: brand.name,
-          brandContact: contact ? formatBrandContactDisplay(contact) : null,
-          source: leadSource?.name ?? null,
-          packageType: pkg?.name ?? null,
-          assignedTo:
-            staffList.length > 0 ? staffList.map((s) => s.name).join(", ") : null,
 
           inquiryDate: new Date(parsed.inquiryDate),
           status: parsed.status,
@@ -194,6 +184,12 @@ export const POST = withAuth(
         success: true,
         brief: {
           ...brief,
+          brandName: brand.name,
+          brandContact: contact ? formatBrandContactDisplay(contact) : null,
+          source: leadSource?.name ?? null,
+          packageType: pkg?.name ?? null,
+          assignedTo:
+            staffList.length > 0 ? staffList.map((s) => s.name).join(", ") : null,
           staffIds: staffList.map((s) => s.id),
           staffAssignees: staffList.map((s) => ({ id: s.id, name: s.name })),
           inquiryDate: brief.inquiryDate.toISOString(),

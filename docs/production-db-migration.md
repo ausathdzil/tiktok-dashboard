@@ -1,141 +1,149 @@
-# Manual Production database reconciliation
+# Prosedur Migrasi Database Produksi (Supabase + Prisma)
 
-This workflow is for database reconciliation only. Creation/push does not execute it.
-It contains no application release, branch changes, Vercel commands, seed or user creation.
-Historical origin of the unrecorded cost table is unknown.
+Dokumen ini merupakan prosedur standar operasional untuk menjalankan migrasi skema Prisma pada database produksi **Supabase** secara terkendali, termasuk **Migration A (Expand + Backfill, #5)** dan **Migration B (Contract / Drop Kolom Legacy, #9)** pada Epic Master Data (#4).
 
-## Registration and approval before execution
+> **Peringatan Keras:**
+> - **JANGAN PERNAH** menjalankan `pnpm prisma migrate reset`, `pnpm db:reset`, atau `prisma migrate deploy` langsung ke database produksi dari mesin lokal tanpa backup terverifikasi dan jendela maintenance.
+> - Migration B (`20261207180000_contract_drop_legacy_master_columns`) bersifat **destruktif** (`DROP COLUMN` 12 kolom lama + `SET NOT NULL` FK wajib) dan **tidak dapat di-rollback tanpa restore dari backup**.
 
-GitHub requires a `workflow_dispatch` workflow to exist on the default branch before
-it can be dispatched. This task adds it only to `feat/contribution-plan`; main is
-unchanged. A separately reviewed and authorized workflow-registration change on
-the default branch is required. Do not merge the application feature merely to
-register the workflow. Dispatch must then select `feat/contribution-plan` at the
-reviewed workflow commit; the job rejects main, tags and other branches.
+---
 
-Configure the GitHub `production` environment with required reviewers where your
-plan supports them, and allow the reviewed feature branch through its deployment
-branch rules. Review all three added files at the exact dispatched commit.
-The workflow has read-only repository permissions and serializes Production
-migration jobs without cancelling an active run.
+## 1. Prasyarat & Konfigurasi Secret
 
-Preserve the already verified recovery point independently. The workflow neither
-reads an operator Windows path nor creates, restores or uploads a backup. Confirm
-the recovery point is current enough before entering `MIGRATE-PRODUCTION` and
-checking `recovery_verified`. Neither input substitutes for human approval.
+Konfigurasikan GitHub Environment `production` (dengan *Required Reviewers* bila tersedia pada paket GitHub) dan simpan secret terenkripsi berikut:
 
-## Encrypted connection secrets
+- `DATABASE_URL`: koneksi PostgreSQL produksi (session pooler Singapore `aws-*-ap-southeast-1.pooler.supabase.com:5432` atau direct host `db.<prod_ref>.supabase.co:5432`), database `postgres`, wajib `sslmode=require` (atau lebih kuat).
+- `DIRECT_URL`: koneksi **direct** PostgreSQL produksi pada port **5432** (`sslmode=require`).
 
-Configure `DATABASE_URL` and `DIRECT_URL` in the `production` environment (preferred)
-or encrypted repository secrets. Both must be migration-specific PostgreSQL
-connections to Production `qwsjbmaaexmzximstzqz`, database `postgres`, port **5432**,
-using `sslmode=require` (or stronger certificate verification). A session pooler
-in Singapore or the exact Production direct host is accepted. Both URLs must
-identify Production; Preview `vacjzdfggjsssxerklbg` is explicitly rejected.
+Aturan keamanan koneksi (divalidasi otomatis oleh `scripts/production-migration-preflight.mjs`):
+- Port **6543** (transaction pooler) dan parameter `pgbouncer=true` **ditolak**.
+- Database Preview (`vacjzdfggjsssxerklbg`) **ditolak keras**.
+- Bypass advisory lock (`PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK`) **ditolak keras**.
+- Kredensial hanya diteruskan lewat environment step yang membutuhkan akses DB; output mentah Prisma yang berpotensi memuat kredensial/SQL disaring.
 
-Do not copy a transaction-pooler 6543 application URL into these migration secrets.
-No `pgbouncer`, custom `options`, `sslaccept` override or non-public schema is
-accepted. Credentials stay in step process environments: no .env file, command
-argument, output or artifact contains them. Installation receives no DB secrets.
-Native/Prisma output is captured in memory and only safe gate results are logged.
-The existing Prisma package.json configuration deprecation is reported separately.
-Prisma advisory locking remains enabled; no bypass or automatic mutation retry.
+---
 
-## Source and toolchain guards
+## 2. Gerbang Wajib Sebelum Migration B (Contract, #9)
 
-`actions/checkout` checks out the exact dispatch SHA, detached, with full ancestry
-and without persisted Git credentials. Baseline application commit
-`6967d75fd12dbef5cc4410ed9fedcce47c68e7a7` must be an ancestor. Both the final diff and
-intervening commits may change only:
+Sebelum menjalankan Migration B di produksi, seluruh gerbang berikut **wajib lulus**:
 
-- `.github/workflows/production-db-migration.yml`
-- `scripts/production-migration-preflight.mjs` (read-only verification)
-- `docs/production-db-migration.md`
+1. **Verifikasi kode bebas kolom lama:**
+   - `pnpm typecheck`, `pnpm lint`, `pnpm test`, dan `pnpm build` hijau pada `main`.
+   - Tidak ada lagi baca/tulis kolom lama (`briefs."brandName"`, `briefs."brandContact"`, `briefs."source"`, `briefs."packageType"`, `briefs."assignedTo"`, `campaigns.brand_name`, `campaigns.package_type`, `contribution_plans.brand_name`, `contribution_plan_members.name`/`.role`, `contribution_tasks.assignees`, `contribution_production_costs.splits`) di kode aplikasi.
+2. **Pengujian pada salinan / staging dengan data nyata:**
+   - Restore salinan backup produksi ke database staging/salinan lokal.
+   - Jalankan audit sebelum Migration A (jika belum): `pnpm tsx scripts/audit-master-data.ts`.
+   - Terapkan migrasi pending lewat `DIRECT_URL`: `pnpm prisma migrate deploy`.
+   - Jalankan verifikasi read-only: `pnpm tsx scripts/verify-master-data.ts` — wajib `PASS` (0 gap FK, 1:1 `User <-> Staff`, hasil `calculateContribution` stabil terhadap rename `Staff`).
+   - Lakukan smoke test UI/API pada salinan staging: daftar & detail Brief, Proposal PDF, Campaign & Report PDF, Contribution Plan editor & PDF, serta Master Data CRUD.
 
-Every other source, migration, dependency or configuration change fails before
-DB access. No local dirty files are accepted. Review helper/workflow changes before
-each dispatch; this allowlist is not a substitute for trusted code review.
+---
 
-There were no existing repository workflows to reuse. Node **24.14.1** and pnpm
-**11.1.1** match the operator's validated toolchain; Corepack is pinned to that pnpm
-version without modifying package.json. Installation uses `--frozen-lockfile`.
-Prisma CLI and Client must both remain **6.19.3**. Official checkout/setup-node
-actions are pinned to complete commit SHAs. No dependency upgrades or additional
-third-party Actions are introduced; caching is omitted for this infrequent job.
+## 3. Backup Terverifikasi (Wajib Sebelum Eksekusi Produksi)
 
-## Ordered gates and mutations
+Buat **minimal dua lapis pemulihan independen** sebelum menjalankan workflow migrasi:
 
-1. Validate manual confirmation, repository, branch and recovery attestation.
-2. Verify source integrity and frozen toolchain. Validate/generate Prisma.
-3. Prove both connection identities without printing values.
-4. Require Prisma status to show exactly the cost and link migrations pending.
-5. In a repeatable-read, read-only transaction verify six completed migration
-   records, matching checksums (including normal LF/CRLF variants), no failures or
-   duplicates, every cost column/default/PK/index/FK and all fixed baseline counts.
-6. Recheck these live gates immediately before the only ledger mutation:
-   `pnpm exec prisma migrate resolve --applied 20260923153500_add_contribution_production_costs`.
-   No SQL insertion into the migration ledger occurs in this workflow/helper.
-7. Require status and ledger to show exactly seven applied records with only
-   `20260924120000_link_contribution_plans_to_campaigns` pending. A resolved record
-   may legitimately have zero applied steps because its SQL was not replayed.
-8. Recheck the reviewed three-statement link SQL, absence of campaign_id,
-   conflicting names, valid UUID parent keys, cost equivalence and all counts.
-9. Run `pnpm exec prisma migrate deploy` once. Verify its output names exactly the
-   permitted link migration in Prisma 6.19.3's applied-migration summary. Frozen
-   source/inventory and live ledger gates ensure
-   no other repository migration is available to apply.
-10. Require Prisma status to report up to date and exactly eight complete ledger
-    records. Verify the nullable UUID link, normal NULL-distinct unique btree index,
-    valid immediate FK with DELETE SET NULL / UPDATE CASCADE, cost table and counts.
+1. **Snapshot / Backup Dashboard Supabase:**
+   - Buka **Supabase Dashboard → Project Produksi → Database → Backups**.
+   - Pastikan backup otomatis harian terbaru tersedia (atau aktifkan/catat timestamp PITR jika paket mendukung).
+2. **Logical Backup (`pg_dump`) via `DIRECT_URL`:**
+   ```bash
+   export DIRECT_URL="postgresql://postgres:<PASSWORD>@db.<PROD_REF>.supabase.co:5432/postgres?sslmode=require"
+   STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+   BACKUP_FILE="backup_tiktok_prod_${STAMP}.dump"
 
-The helper only performs status reads, catalog queries, counts and `SET TRANSACTION
-READ ONLY`; it never executes schema changes or business-data mutations. Its
-baseline-count file in RUNNER_TEMP contains counts only. Nothing is uploaded.
+   pg_dump "$DIRECT_URL" \
+     --format=custom \
+     --no-owner \
+     --no-privileges \
+     --schema=public \
+     --file="$BACKUP_FILE"
 
-## Required counts before and after
+   # Verifikasi integritas arsip & simpan checksum SHA-256
+   pg_restore --list "$BACKUP_FILE" | head -n 40
+   sha256sum "$BACKUP_FILE" > "${BACKUP_FILE}.sha256"
+   ```
+   - **Verifikasi restore test (disarankan):** uji `pg_restore` ke database kosong sementara untuk memastikan arsip tidak korup sebelum menyentuh produksi.
+   - Simpan file `.dump` dan `.sha256` di lokasi aman di luar repo Git (**jangan pernah** commit file backup ke Git).
 
-| Table | Rows |
-|---|---:|
-| users | 4 |
-| briefs | 5 |
-| campaigns | 6 |
-| campaign_videos | 11 |
-| channel_config | 1 |
-| inhouse_weekly_reports | 2 |
-| inhouse_videos | 6 |
-| contribution_plans | 3 |
-| contribution_plan_members | 11 |
-| contribution_tasks | 39 |
-| contribution_production_costs | 3 |
-| daily_metrics | 349 |
-| scrape_jobs | 133 |
-| video_recommendations | 8 |
-| video_snapshots | 2635 |
-| videos | 2585 |
+---
 
-Counts must match both this audited baseline and the run's initial snapshot.
-Coordinate a quiet migration window: real user writes or scheduled scrapes can
-change counts and correctly fail this strict gate. Do not weaken the gate during
-an active run; investigate and approve a refreshed baseline separately if needed.
+## 4. Eksekusi Terkontrol via GitHub Actions
 
-## Failure/partial completion
+Workflow `.github/workflows/production-db-migration.yml` bersifat **terparameter** (tidak lagi hardcoded untuk satu migrasi) dan hanya dapat dipicu manual (`workflow_dispatch`) dari branch `main`.
 
-Every step uses strict shell failure handling; no safety-critical error is ignored.
-Connection, identity, history, schema or count errors stop the job. Native commands
-are bounded with process-group timeout handling. Mutation commands are not retried.
-External migration operators must also be coordinated; GitHub concurrency covers
-only this workflow, while Prisma's normal advisory lock protects its commands.
+### Langkah 4A — Preflight Dry-Run (Read-Only, Aman Dijalankan Berulang)
 
-If resolve succeeds and a subsequent gate/deploy fails, its ledger change remains.
-If deployment fails or times out, inspect live ledger/schema for partial completion.
-The workflow reports step outcomes and performs no destructive rollback. Never
-blindly rerun: the six-record preflight deliberately rejects a partially completed
-or already completed run. Reconcile further action through a separately reviewed
-operator plan and the preserved recovery point.
+1. Buka **GitHub → Actions → Guarded Production database migration → Run workflow** pada branch `main`.
+2. Isi input:
+   - `expected_migrations`: nama folder migrasi pending persis (dipisah koma jika lebih dari satu), contoh:
+     - Expand + hardening: `20261206125523_add_master_data_expand_backfill,20261207120000_add_user_must_change_password`
+     - Contract Master Data: `20261207180000_contract_drop_legacy_master_columns`
+   - `confirmation`: `MIGRATE-PRODUCTION`
+   - `recovery_verified`: `true` (hanya setelah backup pada Bagian 3 terverifikasi)
+   - `dry_run`: **`true`**
+   - `run_master_data_verify`: `true`
+3. Tinjau log dan Step Summary:
+   - `PRODUCTION DB IDENTITY: PASS`
+   - `PRISMA STATUS (before): PASS` dengan daftar pending **sama persis** dengan `expected_migrations`
+   - `LEDGER & ROW COUNTS (before): PASS`
+   - `verify-master-data.ts`: seluruh pemeriksaan `PASS` (0 gap FK, 1:1 User↔Staff).
 
-Successful DB verification is not an application release. Stop after this workflow;
-authenticated Production health, main merge and Vercel release remain separate
-controlled tasks.
+### Langkah 4B — Eksekusi Migrasi (`dry_run: false`)
 
-References: [GitHub manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow),
-[Supabase Prisma connections](https://supabase.com/docs/guides/database/prisma).
+1. Koordinasikan **quiet window** singkat (hindari penulisan besar atau deploy aplikasi bersamaan).
+2. Untuk Migration B (destruktif): pastikan aplikasi yang sudah menggunakan kode baru (tanpa kolom lama) siap di-deploy segera setelah migrasi (atau aktifkan maintenance window singkat selama transisi).
+3. Jalankan ulang workflow dengan input yang sama, ubah `dry_run` menjadi **`false`**.
+4. Workflow akan otomatis menjalankan urutan gate berikut secara atomik:
+   1. Validasi konfirmasi manual, repository, branch `main`, dan atestasi backup.
+   2. Install toolchain frozen (`pnpm install --frozen-lockfile`) tanpa secret DB.
+   3. Preflight read-only (`identity` + `prisma validate/generate` + `before` ledger & row count snapshot).
+   4. Verifikasi Master Data pra-migrasi (`scripts/verify-master-data.ts`).
+   5. Eksekusi tunggal `pnpm exec prisma migrate deploy` (dengan timeout, tanpa auto-retry) dan validasi output `verifyDeployOutput` bahwa hanya migrasi dalam allowlist yang diterapkan.
+   6. Verifikasi pasca-migrasi (`final`): status `Database schema is up to date`, seluruh checksum `_prisma_migrations` valid, dan tidak ada tabel eksisting yang kehilangan baris (`verifyCountRetention`).
+   7. Verifikasi Master Data pasca-migrasi (`scripts/verify-master-data.ts` mode `post-contract`: 0 kolom legacy tersisa, FK wajib `NOT NULL`, 1:1 User↔Staff, `calculateContribution` rename-invariant).
+
+---
+
+## 5. Verifikasi Pasca-Migrasi (Smoke Test Aplikasi)
+
+Setelah workflow selesai `PASS` dan rilis aplikasi terbaru aktif di produksi, verifikasi checklist berikut:
+
+- [ ] Login sebagai `ADMIN`, `EDITOR`, dan `VIEWER` berjalan normal.
+- [ ] Halaman **Master Data** (`/dashboard/master`) menampilkan semua tab (`Brand`, `Staff`, `Package`, `Lead Source`, `Team Role`).
+- [ ] Daftar & detail **Brief** (`/dashboard/briefs`) menampilkan nama Brand, Kontak, Sumber Lead, Paket, dan PIC dari relasi Master Data; export **Proposal PDF** sukses.
+- [ ] Daftar & detail **Campaign** (`/dashboard/campaigns`) menampilkan Brand & Paket dari Master Data; export **Campaign Report PDF** sukses.
+- [ ] Daftar & editor **Contribution Plan** (`/dashboard/inhouse/contributions`) memuat anggota berbasis `Staff` & `TeamRole`, perhitungan persentase & split biaya produksi akurat, dan export **Contribution PDF** sukses.
+- [ ] Uji rename 1 entitas uji di Master Data → nama langsung ter-refleksi di list, detail, dan PDF tanpa mengubah angka kalkulasi kontribusi.
+
+---
+
+## 6. Penanganan Kegagalan & Rencana Pemulihan (Recovery)
+
+- **Jika preflight gagal (`before`):** tidak ada DDL yang dieksekusi. Perbaiki ketidaksesuaian `expected_migrations` atau data gap lalu ulangi `dry_run: true`.
+- **Jika blok gate `DO $$` di Migration B gagal:** PostgreSQL otomatis me-rollback transaksi Migration B sehingga tidak ada kolom yang terhapus. Periksa pesan error (baris dengan FK `NULL`), selesaikan backfill, lalu uji ulang di staging.
+- **Jika eksekusi gagal sebagian atau perlu pemulihan pasca-Migration B:**
+  1. **Jangan** menjalankan ulang workflow secara membabi buta.
+  2. Hentikan/pause trafik tulis aplikasi (atau rollback deploy Vercel ke rilis sebelumnya yang sesuai dengan versi skema target).
+  3. Pulihkan database dari backup terverifikasi:
+     - **Opsi A (Supabase PITR / Backup Restore — disarankan):** lakukan *Point-in-Time Recovery* atau *Restore Backup* dari Dashboard Supabase ke titik sebelum migrasi.
+     - **Opsi B (Restore dari `pg_dump` custom format):**
+       ```bash
+       sha256sum -c "${BACKUP_FILE}.sha256"
+       pg_restore \
+         --dbname="$DIRECT_URL" \
+         --clean \
+         --if-exists \
+         --no-owner \
+         --no-privileges \
+         --single-transaction \
+         "$BACKUP_FILE"
+       ```
+  4. Verifikasi kembali status ledger dengan `pnpm exec prisma migrate status` dan jumlah baris tabel utama sebelum membuka kembali trafik aplikasi.
+
+---
+
+Referensi:
+- [GitHub manual workflow dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+- [Supabase Prisma connections](https://supabase.com/docs/guides/database/prisma)
+- [Master Data Expand Migration (#5)](./master-data-expand-migration.md)

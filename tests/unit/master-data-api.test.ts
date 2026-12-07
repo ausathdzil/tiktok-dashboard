@@ -600,18 +600,19 @@ describe("Master Data FK Switch (#7) — Active validation, dual-write & rename 
       expect.objectContaining({
         data: expect.objectContaining({
           brandId: UUID_1,
-          brandName: "Kopi Kenangan",
           brandContactId: UUID_2,
-          brandContact: "Budi (PM) - 08123",
           leadSourceId: UUID_3,
-          source: "TikTok DM",
           packageId: UUID_4,
-          packageType: "Mapres",
-          assignedTo: "Salman",
           assignees: { create: [{ staffId: UUID_5 }] },
         }),
       })
     );
+    const briefCreateData = mockPrisma.brief.create.mock.calls[0]?.[0]?.data;
+    expect("brandName" in briefCreateData).toBe(false);
+    expect("brandContact" in briefCreateData).toBe(false);
+    expect("source" in briefCreateData).toBe(false);
+    expect("packageType" in briefCreateData).toBe(false);
+    expect("assignedTo" in briefCreateData).toBe(false);
   });
 
   it("reflects renamed master brand/package/staff immediately in GET /api/briefs & GET /api/campaigns", async () => {
@@ -621,18 +622,13 @@ describe("Master Data FK Switch (#7) — Active validation, dual-write & rename 
       {
         id: UUID_1,
         brandId: UUID_2,
-        brandName: "Old Brand String",
         brand: { id: UUID_2, name: "Renamed Brand", logoUrl: null, isActive: true },
         brandContactId: null,
-        brandContact: null,
         contact: null,
         leadSourceId: UUID_3,
-        source: "Old Source",
         leadSource: { id: UUID_3, name: "New Source", isActive: true },
         packageId: UUID_4,
-        packageType: "Old Pkg",
         package: { id: UUID_4, name: "New Pkg", isActive: true },
-        assignedTo: "Old Staff",
         assignees: [{ staffId: UUID_5, staff: { id: UUID_5, name: "Renamed Staff", isActive: true } }],
         campaign: null,
         inquiryDate: now,
@@ -654,11 +650,9 @@ describe("Master Data FK Switch (#7) — Active validation, dual-write & rename 
       {
         id: UUID_1,
         brandId: UUID_2,
-        brandName: "Old Brand String",
         brandLogoUrl: null,
         brand: { id: UUID_2, name: "Renamed Brand", logoUrl: "https://cdn.test/new.png", isActive: true },
         packageId: UUID_4,
-        packageType: "Old Pkg",
         package: { id: UUID_4, name: "New Pkg", isActive: true },
         campaignName: "Promo",
         startDate: now,
@@ -677,16 +671,14 @@ describe("Master Data FK Switch (#7) — Active validation, dual-write & rename 
     expect(campBody.campaigns[0].packageType).toBe("New Pkg");
   });
 
-  it("carries brandId, logoUrl, and packageId atomically in convert-to-campaign", async () => {
+  it("carries brandId, logoUrl, and packageId atomically in convert-to-campaign without legacy columns", async () => {
     mockAuth.mockResolvedValue(makeSession("EDITOR"));
 
     mockPrisma.brief.findUnique.mockResolvedValueOnce({
       id: UUID_1,
       brandId: UUID_2,
-      brandName: "Legacy Name",
       brand: { id: UUID_2, name: "Canonical Brand", logoUrl: "https://cdn.test/logo.png" },
       packageId: UUID_3,
-      packageType: "Legacy Pkg",
       package: { id: UUID_3, name: "Mapres Pro" },
       campaignId: null,
       campaignName: "Ramadan 2026",
@@ -698,11 +690,9 @@ describe("Master Data FK Switch (#7) — Active validation, dual-write & rename 
     mockPrisma.campaign.create.mockResolvedValueOnce({
       id: UUID_4,
       brandId: UUID_2,
-      brandName: "Canonical Brand",
       brandLogoUrl: "https://cdn.test/logo.png",
       campaignName: "Ramadan 2026",
       packageId: UUID_3,
-      packageType: "Mapres Pro",
       startDate: now,
       endDate: now,
       createdAt: now,
@@ -725,13 +715,14 @@ describe("Master Data FK Switch (#7) — Active validation, dual-write & rename 
       expect.objectContaining({
         data: expect.objectContaining({
           brandId: UUID_2,
-          brandName: "Canonical Brand",
           brandLogoUrl: "https://cdn.test/logo.png",
           packageId: UUID_3,
-          packageType: "Mapres Pro",
         }),
       })
     );
+    const campCreateData = mockPrisma.campaign.create.mock.calls[0]?.[0]?.data;
+    expect("brandName" in campCreateData).toBe(false);
+    expect("packageType" in campCreateData).toBe(false);
     expect(mockCreateDraftPlan).toHaveBeenCalledWith(
       expect.objectContaining({
         campaignId: UUID_4,

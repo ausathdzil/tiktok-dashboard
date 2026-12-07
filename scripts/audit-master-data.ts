@@ -383,6 +383,26 @@ async function main() {
   const wantJson = jsonFlagIdx !== -1;
   const jsonOutputPath = wantJson ? args[jsonFlagIdx + 1] : undefined;
 
+  const legacyColRows = z
+    .object({ cnt: z.coerce.number().int() })
+    .array()
+    .parse(
+      await prisma.$queryRaw`
+        SELECT COUNT(*)::int AS cnt
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'briefs'
+          AND column_name = 'brandName'
+      `
+    );
+  if ((legacyColRows[0]?.cnt ?? 0) === 0) {
+    console.log(
+      "ℹ️  Kolom legacy sudah dihapus oleh Migration B (contract phase, #9). " +
+        "Jalankan `pnpm tsx scripts/verify-master-data.ts` untuk verifikasi post-contract."
+    );
+    return;
+  }
+
   const data = await runAudit();
 
   // Pecah Brief.assignedTo berdasarkan koma untuk menghitung token PIC individual

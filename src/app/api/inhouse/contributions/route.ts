@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { StaffType } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/authz";
@@ -9,10 +10,18 @@ import {
   DEFAULT_OBJECTIVE,
   DEFAULT_PLAN_TYPE,
   DEFAULT_HOW_TO,
+  resolveDefaultTaskAssigneeMemberIds,
 } from "@/lib/contribution-template";
 import {
+  CONTRIBUTION_PLAN_INCLUDE,
+  serializeContributionPlan,
+} from "@/lib/contribution-server";
+import {
   handleMasterDataError,
+  MasterDataError,
   resolveActiveBrand,
+  resolveActiveStaffList,
+  resolveActiveTeamRoleList,
   uuidSchema,
 } from "@/lib/master-data-server";
 
@@ -48,13 +57,17 @@ const optionalNullableUuidSchema = z
   .nullable();
 
 const memberSchema = z.object({
-  name: z.string().trim().min(1, "Nama member wajib diisi").max(120),
-  userId: optionalNullableUuidSchema.optional(),
-  role: z.string().trim().max(100).nullable().optional(),
+  id: z.string().trim().min(1).max(120).optional(),
+  staffId: uuidSchema,
+  teamRoleId: optionalNullableUuidSchema.optional(),
 });
 
 const taskSchema = z.object({
-  orderNumber: z.number().int("Urutan task harus bilangan bulat").min(1, "Urutan task minimal 1").optional(),
+  orderNumber: z
+    .number()
+    .int("Urutan task harus bilangan bulat")
+    .min(1, "Urutan task minimal 1")
+    .optional(),
   title: z.string().trim().min(1, "Judul task wajib diisi").max(200),
   weight: z
     .number({ message: "Bobot task harus berupa angka" })
@@ -63,14 +76,13 @@ const taskSchema = z.object({
     .max(100, "Bobot task maksimal 100"),
   details: z.string().max(2000).nullable().optional(),
   isAllTeam: z.boolean().optional(),
-  assignees: z.array(z.string().trim().min(1)).optional(),
+  assigneeMemberIds: z.array(z.string().trim().min(1)).optional(),
   notes: z.string().max(2000).nullable().optional(),
 });
 
 const postContributionSchema = z.object({
   title: z.string().trim().min(1, "Judul plan wajib diisi").max(200).default("Contribution Plan CAU"),
   brandId: optionalNullableUuidSchema.default(null),
-  brandName: z.string().trim().max(200).nullable().default(null),
   totalAmount: nonNegativeIntSchema.default(1000000),
   objective: z.string().max(5000).nullable().default(DEFAULT_OBJECTIVE),
   planType: z.string().max(500).nullable().default(DEFAULT_PLAN_TYPE),
@@ -87,35 +99,11 @@ export const GET = withAuth(
   async (_req, { session }) => {
     const plans = await prisma.contributionPlan.findMany({
       orderBy: { createdAt: "desc" },
-      include: {
-        brand: { select: { id: true, name: true, isActive: true } },
-        members: {
-          select: { id: true, name: true, role: true, userId: true },
-        },
-        tasks: {
-          orderBy: { orderNumber: "asc" },
-        },
-        productionCosts: {
-          orderBy: { createdAt: "asc" },
-        },
-      },
+      include: CONTRIBUTION_PLAN_INCLUDE,
     });
 
     const serializedPlans = plans.map((p) =>
-      redactContributionPlan(
-        {
-          ...p,
-          brandName: p.brand?.name ?? p.brandName,
-          totalAmount: Number(p.totalAmount),
-          productionCosts: (p.productionCosts || []).map((c) => ({
-            id: c.id,
-            notes: c.notes || "",
-            totalAmount: Number(c.totalAmount),
-            splits: Array.isArray(c.splits) ? c.splits : [],
-          })),
-        },
-        session.user.role
-      )
+      redactContributionPlan(serializeContributionPlan(p), session.user.role)
     );
 
     return NextResponse.json({ plans: serializedPlans });
@@ -133,7 +121,6 @@ export const POST = withAuth(
       const {
         title,
         brandId,
-        brandName,
         totalAmount,
         objective,
         planType,
@@ -146,101 +133,183 @@ export const POST = withAuth(
       } = parsed;
 
       let resolvedBrandId: string | null = null;
-      let resolvedBrandName: string | null = brandName;
       if (brandId !== null) {
         const brand = await resolveActiveBrand(prisma, brandId);
         resolvedBrandId = brand.id;
-        resolvedBrandName = brand.name;
       }
 
-      // Determine members: if customMembers provided, use them; otherwise fetch internal users
-      let membersToInsert: Array<{
-        name: string;
-        userId?: string | null;
-        role?: string | null;
-      }> = customMembers;
-      if (membersToInsert.length === 0) {
-        const users = await prisma.user.findMany({
-          select: { id: true, name: true },
+      // Tentukan daftar anggota awal berbasis Master Data Staff (tanpa role auth)
+      const resolvedMembers: Array<{
+        clientKey?: string;
+        staffId: string;
+        userId: string | null;
+        teamRoleId: string | null;
+        teamRoleName: string | null;
+      }> = [];
+
+      if (customMembers.length > 0) {
+        const seenStaff = new Set<string>();
+        for (const m of customMembers) {
+          if (seenStaff.has(m.staffId)) {
+            throw new MasterDataError(400, "Staf tidak boleh duplikat dalam satu contribution plan");
+          }
+          seenStaff.add(m.staffId);
+        }
+
+        const staffList = await resolveActiveStaffList(
+          prisma,
+          customMembers.map((m) => m.staffId)
+        );
+        const staffById = new Map(staffList.map((s) => [s.id, s]));
+
+        const roleIds = customMembers
+          .map((m) => m.teamRoleId)
+          .filter((id): id is string => Boolean(id));
+        const roleList = await resolveActiveTeamRoleList(prisma, roleIds);
+        const roleById = new Map(roleList.map((r) => [r.id, r]));
+
+        for (const m of customMembers) {
+          const staff = staffById.get(m.staffId)!;
+          const teamRole = m.teamRoleId ? roleById.get(m.teamRoleId) ?? null : null;
+          resolvedMembers.push({
+            clientKey: m.id,
+            staffId: staff.id,
+            userId: staff.userId ?? null,
+            teamRoleId: teamRole?.id ?? null,
+            teamRoleName: teamRole?.name ?? null,
+          });
+        }
+      } else {
+        const internalStaff = await prisma.staff.findMany({
+          where: { type: StaffType.INTERNAL, isActive: true },
+          select: { id: true, userId: true },
           orderBy: { name: "asc" },
         });
-        membersToInsert = users.map((u) => ({
-          name: u.name,
-          userId: u.id,
-        }));
+        for (const s of internalStaff) {
+          resolvedMembers.push({
+            staffId: s.id,
+            userId: s.userId ?? null,
+            teamRoleId: null,
+            teamRoleName: null,
+          });
+        }
       }
 
-      // Determine tasks: if customTasks provided, use them; otherwise use DEFAULT_CONTRIBUTION_TASKS
-      let tasksToInsert: Array<z.infer<typeof taskSchema>> = customTasks;
-      if (useDefaultTemplate && tasksToInsert.length === 0) {
-        tasksToInsert = DEFAULT_CONTRIBUTION_TASKS.map((t) => {
-          let assignees: string[] = [];
-          if (t.isAllTeam) {
-            assignees = membersToInsert.map((m) => m.name);
-          } else if (t.defaultPic) {
-            assignees = [t.defaultPic];
-          }
-          return {
-            orderNumber: t.orderNumber,
-            title: t.title,
-            weight: t.weight,
-            details: t.details,
-            isAllTeam: t.isAllTeam,
-            assignees,
-            notes: t.notes ?? "",
-          };
+      const plan = await prisma.$transaction(async (tx) => {
+        const createdPlan = await tx.contributionPlan.create({
+          data: {
+            title,
+            brandId: resolvedBrandId,
+            totalAmount: BigInt(totalAmount),
+            objective,
+            planType,
+            howTo,
+            notes,
+            date,
+          },
         });
-      }
 
-      const plan = await prisma.contributionPlan.create({
-        data: {
-          title,
-          brandId: resolvedBrandId,
-          brandName: resolvedBrandName,
-          totalAmount: BigInt(totalAmount),
-          objective,
-          planType,
-          howTo,
-          notes,
-          date,
-          members: {
-            create: membersToInsert.map((m) => ({
-              name: m.name,
-              userId: m.userId ?? null,
-              role: m.role ?? null,
-            })),
-          },
-          tasks: {
-            create: tasksToInsert.map((t, idx) => ({
-              orderNumber: t.orderNumber ?? idx + 1,
-              title: t.title,
-              weight: t.weight,
-              details: t.details ?? "",
-              isAllTeam: Boolean(t.isAllTeam),
-              assignees: t.assignees ?? [],
-              notes: t.notes ?? "",
-            })),
-          },
-        },
-        include: {
-          brand: { select: { id: true, name: true, isActive: true } },
-          members: true,
-          tasks: { orderBy: { orderNumber: "asc" } },
-        },
+        const createdMemberRows: Array<{
+          id: string;
+          clientKey?: string;
+          staffId: string;
+          teamRoleName: string | null;
+        }> = [];
+
+        for (const m of resolvedMembers) {
+          const createdMember = await tx.contributionPlanMember.create({
+            data: {
+              planId: createdPlan.id,
+              staffId: m.staffId,
+              userId: m.userId,
+              teamRoleId: m.teamRoleId,
+            },
+          });
+          createdMemberRows.push({
+            id: createdMember.id,
+            clientKey: m.clientKey,
+            staffId: m.staffId,
+            teamRoleName: m.teamRoleName,
+          });
+        }
+
+        const memberIdByKey = new Map<string, string>();
+        for (const cm of createdMemberRows) {
+          memberIdByKey.set(cm.id, cm.id);
+          if (cm.clientKey) memberIdByKey.set(cm.clientKey, cm.id);
+        }
+
+        if (customTasks.length > 0) {
+          for (let idx = 0; idx < customTasks.length; idx++) {
+            const t = customTasks[idx]!;
+            const isAllTeam = Boolean(t.isAllTeam);
+            const mappedAssigneeIds: string[] = [];
+            if (!isAllTeam) {
+              for (const rawKey of Array.from(new Set(t.assigneeMemberIds ?? []))) {
+                const resolvedId = memberIdByKey.get(rawKey);
+                if (!resolvedId) {
+                  throw new MasterDataError(
+                    400,
+                    `Assignee member "${rawKey}" bukan anggota plan ini`
+                  );
+                }
+                mappedAssigneeIds.push(resolvedId);
+              }
+            }
+
+            await tx.contributionTask.create({
+              data: {
+                planId: createdPlan.id,
+                orderNumber: t.orderNumber ?? idx + 1,
+                title: t.title,
+                weight: t.weight,
+                details: t.details ?? "",
+                isAllTeam,
+                notes: t.notes ?? "",
+                ...(mappedAssigneeIds.length > 0
+                  ? {
+                      taskAssignees: {
+                        create: mappedAssigneeIds.map((memberId) => ({ memberId })),
+                      },
+                    }
+                  : {}),
+              },
+            });
+          }
+        } else if (useDefaultTemplate) {
+          for (const t of DEFAULT_CONTRIBUTION_TASKS) {
+            const assigneeIds = resolveDefaultTaskAssigneeMemberIds(t, createdMemberRows);
+            await tx.contributionTask.create({
+              data: {
+                planId: createdPlan.id,
+                orderNumber: t.orderNumber,
+                title: t.title,
+                weight: t.weight,
+                details: t.details,
+                isAllTeam: t.isAllTeam,
+                notes: t.notes ?? "",
+                ...(assigneeIds.length > 0
+                  ? {
+                      taskAssignees: {
+                        create: assigneeIds.map((memberId) => ({ memberId })),
+                      },
+                    }
+                  : {}),
+              },
+            });
+          }
+        }
+
+        return tx.contributionPlan.findUniqueOrThrow({
+          where: { id: createdPlan.id },
+          include: CONTRIBUTION_PLAN_INCLUDE,
+        });
       });
 
+      const serialized = serializeContributionPlan(plan);
       log.info({ planId: plan.id, title: plan.title }, "Created contribution plan");
 
-      return NextResponse.json(
-        {
-          plan: {
-            ...plan,
-            brandName: plan.brand?.name ?? plan.brandName,
-            totalAmount: Number(plan.totalAmount),
-          },
-        },
-        { status: 201 }
-      );
+      return NextResponse.json({ plan: serialized }, { status: 201 });
     } catch (err) {
       const handled = handleMasterDataError(err);
       if (handled) return handled;

@@ -202,7 +202,7 @@ export async function resolveActiveStaffList(db: DbClient, staffIds: string[]) {
 
   const staffRows = await db.staff.findMany({
     where: { id: { in: uniqueIds } },
-    select: { id: true, name: true, isActive: true },
+    select: { id: true, name: true, userId: true, isActive: true },
   });
 
   if (staffRows.length !== uniqueIds.length) {
@@ -216,5 +216,30 @@ export async function resolveActiveStaffList(db: DbClient, staffIds: string[]) {
 
   // Pertahankan urutan sesuai input user
   const byId = new Map(staffRows.map((s) => [s.id, s]));
+  return uniqueIds.map((id) => byId.get(id)!);
+}
+
+/**
+ * Validasi daftar TeamRole IDs unik: semuanya harus ada dan aktif.
+ */
+export async function resolveActiveTeamRoleList(db: DbClient, teamRoleIds: string[]) {
+  const uniqueIds = Array.from(new Set(teamRoleIds));
+  if (uniqueIds.length === 0) return [];
+
+  const roleRows = await db.teamRole.findMany({
+    where: { id: { in: uniqueIds } },
+    select: { id: true, name: true, isActive: true },
+  });
+
+  if (roleRows.length !== uniqueIds.length) {
+    throw new MasterDataError(400, "Satu atau lebih peran tim tidak ditemukan");
+  }
+
+  const inactive = roleRows.find((r) => !r.isActive);
+  if (inactive) {
+    throw new MasterDataError(400, `Peran tim "${inactive.name}" sudah nonaktif`);
+  }
+
+  const byId = new Map(roleRows.map((r) => [r.id, r]));
   return uniqueIds.map((id) => byId.get(id)!);
 }

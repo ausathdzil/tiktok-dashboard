@@ -79,11 +79,11 @@ export const GET = withAuth<{ id: string }>(
       };
     }
 
-    const resolvedBrandName = brief.brand?.name ?? brief.brandName;
+    const resolvedBrandName = brief.brand.name;
     const resolvedBrandContact = brief.contact
       ? formatBrandContactDisplay(brief.contact)
-      : brief.brandContact;
-    const resolvedPackageType = brief.package?.name ?? brief.packageType;
+      : null;
+    const resolvedPackageType = brief.package?.name ?? null;
 
     // Build proposal data
     const data: ProposalReportData = {

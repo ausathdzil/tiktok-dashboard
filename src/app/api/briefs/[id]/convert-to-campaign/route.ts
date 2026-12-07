@@ -51,18 +51,16 @@ export const POST = withAuth<{ id: string }>(
           );
         }
 
-        const resolvedBrandName = brief.brand?.name ?? brief.brandName;
-        const resolvedBrandLogo = brief.brand?.logoUrl ?? null;
-        const resolvedPackageType = brief.package?.name ?? brief.packageType;
+        const resolvedBrandName = brief.brand.name;
+        const resolvedBrandLogo = brief.brand.logoUrl ?? null;
+        const resolvedPackageType = brief.package?.name ?? null;
 
         const campaign = await tx.campaign.create({
           data: {
             brandId: brief.brandId,
-            brandName: resolvedBrandName,
             brandLogoUrl: resolvedBrandLogo,
             campaignName: brief.campaignName,
             packageId: brief.packageId,
-            packageType: resolvedPackageType,
             startDate: brief.startDate,
             endDate: brief.endDate,
             notes: brief.description,
@@ -99,6 +97,7 @@ export const POST = withAuth<{ id: string }>(
           contributionPlan,
           brandId: brief.brandId,
           resolvedBrandName,
+          resolvedPackageType,
         };
       });
 
@@ -117,6 +116,8 @@ export const POST = withAuth<{ id: string }>(
         success: true,
         campaign: {
           ...result.campaign,
+          brandName: result.resolvedBrandName,
+          packageType: result.resolvedPackageType,
           startDate: result.campaign.startDate.toISOString(),
           endDate: result.campaign.endDate.toISOString(),
           createdAt: result.campaign.createdAt.toISOString(),

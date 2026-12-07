@@ -41,11 +41,11 @@ export const GET = withAuth(
       campaigns: campaigns.map((c) => ({
         id: c.id,
         brandId: c.brandId,
-        brandName: c.brand?.name ?? c.brandName,
-        brandLogoUrl: c.brand?.logoUrl ?? c.brandLogoUrl,
+        brandName: c.brand.name,
+        brandLogoUrl: c.brand.logoUrl ?? c.brandLogoUrl,
         campaignName: c.campaignName,
         packageId: c.packageId,
-        packageType: c.package?.name ?? c.packageType,
+        packageType: c.package?.name ?? null,
         startDate: c.startDate.toISOString(),
         endDate: c.endDate.toISOString(),
         notes: c.notes,
@@ -86,11 +86,9 @@ export const POST = withAuth(
         const campaign = await tx.campaign.create({
           data: {
             brandId: brand.id,
-            brandName: brand.name,
             brandLogoUrl: resolvedLogoUrl,
             campaignName: parsed.campaignName,
             packageId: pkg?.id ?? null,
-            packageType: pkg?.name ?? null,
             startDate,
             endDate,
             notes: parsed.notes ?? null,
@@ -123,7 +121,11 @@ export const POST = withAuth(
 
       return NextResponse.json({
         success: true,
-        campaign: result.campaign,
+        campaign: {
+          ...result.campaign,
+          brandName: brand.name,
+          packageType: pkg?.name ?? null,
+        },
         contributionPlan: {
           id: result.contributionPlan.id,
           title: result.contributionPlan.title,

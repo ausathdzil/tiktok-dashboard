@@ -37,21 +37,25 @@ import {
   calculateContribution,
   formatRupiah,
   DEFAULT_CONTRIBUTION_TASKS,
-  ProductionCostItem,
-  ProductionCostSplit,
+  resolveDefaultTaskAssigneeMemberIds,
+  type ProductionCostItem,
+  type ProductionCostSplit,
 } from "@/lib/contribution-template";
 
-interface SystemUser {
+interface TeamRoleOption {
   id: string;
   name: string;
-  role: string;
+  isActive?: boolean;
 }
 
 interface PlanMember {
-  id?: string;
+  id: string;
+  staffId: string;
   name: string;
   userId?: string | null;
-  role?: string | null;
+  teamRoleId: string | null;
+  teamRoleName?: string | null;
+  staffType?: "INTERNAL" | "EXTERNAL";
 }
 
 interface PlanTask {
@@ -61,7 +65,7 @@ interface PlanTask {
   weight: number;
   details?: string;
   isAllTeam: boolean;
-  assignees: string[];
+  assigneeMemberIds: string[];
   notes?: string;
 }
 
@@ -82,11 +86,20 @@ interface PlanData {
   productionCosts?: ProductionCostItem[];
 }
 
+const EXTERNAL_SPLIT_VALUE = "__external__";
+
+function generateClientMemberId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `temp-member-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function ContributionEditorClient({ planId }: { planId: string }) {
   const canWrite = usePermission("contribution:write");
   const canCreateMaster = usePermission("master:write");
   const canReadSensitive = usePermission("contribution:readSensitive");
-  const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
+  const [teamRoles, setTeamRoles] = useState<TeamRoleOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -105,45 +118,89 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
   const [tasks, setTasks] = useState<PlanTask[]>([]);
   const [productionCosts, setProductionCosts] = useState<ProductionCostItem[]>([]);
 
-  // Dialog state: Add user
-  const [addUserOpen, setAddUserOpen] = useState(false);
-  const [customMemberName, setCustomMemberName] = useState("");
+  // Dialog state: Add contributor from Master Staff + TeamRole
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
+  const [selectedStaffName, setSelectedStaffName] = useState("");
+  const [selectedTeamRoleId, setSelectedTeamRoleId] = useState<string | null>(null);
+  const [selectedTeamRoleName, setSelectedTeamRoleName] = useState("");
+
+  const applyPlanState = useCallback((p: PlanData) => {
+    setTitle(p.title || "");
+    setBrandId(p.brandId ?? null);
+    setBrandName(p.brandName || "");
+    setTotalAmount(p.totalAmount ?? 0);
+    setObjective(p.objective || "");
+    setPlanType(p.planType || "");
+    setHowTo(p.howTo || "");
+    setNotes(p.notes || "");
+    setStatus(p.status || "ACTIVE");
+    setMembers(
+      (p.members || []).map((m) => ({
+        id: m.id,
+        staffId: m.staffId,
+        name: m.name,
+        userId: m.userId ?? null,
+        teamRoleId: m.teamRoleId ?? null,
+        teamRoleName: m.teamRoleName ?? null,
+        staffType: m.staffType,
+      }))
+    );
+    setTasks(
+      (p.tasks || []).map((t) => ({
+        id: t.id,
+        orderNumber: t.orderNumber,
+        title: t.title,
+        weight: t.weight,
+        details: t.details ?? "",
+        isAllTeam: Boolean(t.isAllTeam),
+        assigneeMemberIds: Array.isArray(t.assigneeMemberIds)
+          ? t.assigneeMemberIds
+          : [],
+        notes: t.notes ?? "",
+      }))
+    );
+    setProductionCosts(
+      (p.productionCosts || []).map((c) => ({
+        id: c.id,
+        notes: c.notes ?? "",
+        totalAmount: c.totalAmount ?? 0,
+        splits: (c.splits || []).map((s) => ({
+          id: s.id,
+          memberId: s.memberId ?? null,
+          memberName: s.memberName,
+          amount: s.amount ?? 0,
+          notes: s.notes ?? "",
+        })),
+      }))
+    );
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [planRes, usersRes] = await Promise.all([
+      const [planRes, rolesRes] = await Promise.all([
         fetch(`/api/inhouse/contributions/${planId}`),
-        fetch("/api/users"),
+        fetch("/api/master/team-roles?active=true"),
       ]);
 
       const planJson = await planRes.json();
       if (!planRes.ok) throw new Error(planJson.error || "Gagal memuat plan");
 
-      const usersJson = await usersRes.json();
-      if (usersRes.ok && usersJson.users) {
-        setSystemUsers(usersJson.users);
+      if (rolesRes.ok) {
+        const rolesJson = await rolesRes.json();
+        if (Array.isArray(rolesJson.items)) {
+          setTeamRoles(rolesJson.items);
+        }
       }
 
-      const p = planJson.plan as PlanData;
-      setTitle(p.title || "");
-      setBrandId(p.brandId ?? null);
-      setBrandName(p.brandName || "");
-      setTotalAmount(p.totalAmount || 0);
-      setObjective(p.objective || "");
-      setPlanType(p.planType || "");
-      setHowTo(p.howTo || "");
-      setNotes(p.notes || "");
-      setStatus(p.status || "ACTIVE");
-      setMembers(p.members || []);
-      setTasks(p.tasks || []);
-      setProductionCosts(p.productionCosts || []);
+      applyPlanState(planJson.plan as PlanData);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal memuat data");
     } finally {
       setLoading(false);
     }
-  }, [planId]);
+  }, [planId, applyPlanState]);
 
   useEffect(() => {
     let active = true;
@@ -155,18 +212,33 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
     };
   }, [loadData]);
 
-  // Real-time calculation whenever members, tasks, productionCosts, or totalAmount change
+  // Real-time ID-based calculation whenever members, tasks, productionCosts, or totalAmount change
   const calculation = useMemo(() => {
     return calculateContribution(
       totalAmount,
-      members.map((m) => ({ name: m.name, userId: m.userId })),
+      members.map((m) => ({
+        id: m.id,
+        staffId: m.staffId,
+        name: m.name,
+        userId: m.userId,
+        teamRoleId: m.teamRoleId,
+        teamRoleName: m.teamRoleName,
+      })),
       tasks.map((t) => ({
         title: t.title,
         weight: t.weight,
         isAllTeam: t.isAllTeam,
-        assignees: t.assignees,
+        assigneeMemberIds: t.assigneeMemberIds,
       })),
-      productionCosts
+      productionCosts.map((c) => ({
+        notes: c.notes,
+        totalAmount: c.totalAmount,
+        splits: c.splits.map((s) => ({
+          memberId: s.memberId,
+          amount: s.amount,
+          notes: s.notes,
+        })),
+      }))
     );
   }, [totalAmount, members, tasks, productionCosts]);
 
@@ -174,68 +246,96 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
     return tasks.reduce((sum, t) => sum + (Number(t.weight) || 0), 0);
   }, [tasks]);
 
-  // Contributor management
-  function handleAddExistingUser(user: SystemUser) {
-    if (members.some((m) => m.name.toLowerCase() === user.name.toLowerCase())) {
-      toast.error(`${user.name} sudah ada di daftar kontributor`);
+  // Contributor management (berbasis Master Data Staff & TeamRole)
+  function handleAddMasterMember() {
+    if (!selectedStaffId || !selectedStaffName) {
+      toast.error("Pilih staf dari Master Data terlebih dahulu");
       return;
     }
-    setMembers((prev) => [
-      ...prev,
-      { name: user.name, userId: user.id, role: user.role },
-    ]);
-    toast.success(`${user.name} ditambahkan ke kontributor`);
-  }
-
-  function handleAddCustomMember() {
-    const trimmed = customMemberName.trim();
-    if (!trimmed) return;
-    if (members.some((m) => m.name.toLowerCase() === trimmed.toLowerCase())) {
-      toast.error(`${trimmed} sudah ada di daftar kontributor`);
+    if (members.some((m) => m.staffId === selectedStaffId)) {
+      toast.error(`${selectedStaffName} sudah ada di daftar kontributor`);
       return;
     }
-    setMembers((prev) => [...prev, { name: trimmed, userId: null }]);
-    setCustomMemberName("");
-    setAddUserOpen(false);
-    toast.success(`${trimmed} ditambahkan ke kontributor`);
+
+    const newMember: PlanMember = {
+      id: generateClientMemberId(),
+      staffId: selectedStaffId,
+      name: selectedStaffName,
+      teamRoleId: selectedTeamRoleId,
+      teamRoleName: selectedTeamRoleName || null,
+    };
+
+    setMembers((prev) => [...prev, newMember]);
+    if (selectedTeamRoleId && selectedTeamRoleName) {
+      setTeamRoles((prev) =>
+        prev.some((r) => r.id === selectedTeamRoleId)
+          ? prev
+          : [...prev, { id: selectedTeamRoleId, name: selectedTeamRoleName }]
+      );
+    }
+
+    setSelectedStaffId(null);
+    setSelectedStaffName("");
+    setSelectedTeamRoleId(null);
+    setSelectedTeamRoleName("");
+    setAddMemberOpen(false);
+    toast.success(`${newMember.name} ditambahkan ke kontributor`);
   }
 
-  function handleRemoveMember(name: string) {
-    setMembers((prev) => prev.filter((m) => m.name !== name));
-    // Also remove from task assignees
+  function handleUpdateMemberRole(memberId: string, nextRoleId: string | null) {
+    const matchedRole = nextRoleId
+      ? teamRoles.find((r) => r.id === nextRoleId) ?? null
+      : null;
+    setMembers((prev) =>
+      prev.map((m) =>
+        m.id === memberId
+          ? {
+              ...m,
+              teamRoleId: nextRoleId,
+              teamRoleName: matchedRole?.name ?? null,
+            }
+          : m
+      )
+    );
+  }
+
+  function handleRemoveMember(memberId: string) {
+    const target = members.find((m) => m.id === memberId);
+    setMembers((prev) => prev.filter((m) => m.id !== memberId));
+    // Hapus memberId dari task assignees
     setTasks((prev) =>
       prev.map((t) => ({
         ...t,
-        assignees: t.assignees.filter((a) => a !== name),
+        assigneeMemberIds: t.assigneeMemberIds.filter((id) => id !== memberId),
       }))
     );
-    // Also remove this member from any production cost splits
+    // Hapus split biaya produksi milik member ini
     setProductionCosts((prev) =>
       prev.map((c) => {
-        const updatedSplits = c.splits.filter((s) => s.memberName !== name);
-        const totalAmount = updatedSplits.reduce(
+        const updatedSplits = c.splits.filter((s) => s.memberId !== memberId);
+        const nextTotal = updatedSplits.reduce(
           (sum, s) => sum + (Number(s.amount) || 0),
           0
         );
         return {
           ...c,
           splits: updatedSplits,
-          totalAmount,
+          totalAmount: updatedSplits.length > 0 ? nextTotal : c.totalAmount,
         };
       })
     );
-    toast.info(`${name} dihapus dari daftar kontributor`);
+    toast.info(`${target?.name ?? "Kontributor"} dihapus dari daftar kontributor`);
   }
 
-  // Production Cost management
+  // Production Cost management (berbasis memberId)
   function handleAddProductionCostItem() {
+    const firstMember = members[0];
     const newItem: ProductionCostItem = {
       notes: "",
       totalAmount: 0,
-      splits:
-        members.length > 0 && members[0]?.name
-          ? [{ memberName: members[0].name, amount: 0, notes: "" }]
-          : [],
+      splits: firstMember
+        ? [{ memberId: firstMember.id, memberName: firstMember.name, amount: 0, notes: "" }]
+        : [],
     };
     setProductionCosts((prev) => [...prev, newItem]);
   }
@@ -254,28 +354,41 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
     });
   }
 
+  function handleUpdateProductionCostAmount(index: number, nextAmount: number) {
+    setProductionCosts((prev) => {
+      const current = prev[index];
+      if (!current) return prev;
+      const next = [...prev];
+      next[index] = { ...current, totalAmount: Math.max(0, nextAmount) };
+      return next;
+    });
+  }
+
   function handleAddSplit(itemIndex: number) {
     setProductionCosts((prev) => {
       const current = prev[itemIndex];
       if (!current) return prev;
       const next = [...prev];
-      const existingMembers = current.splits.map((s) =>
-        s.memberName.toLowerCase()
+      const existingMemberIds = new Set(
+        current.splits.map((s) => s.memberId).filter((id): id is string => Boolean(id))
       );
-      const available = members.find(
-        (m) => !existingMembers.includes(m.name.toLowerCase())
-      );
-      const defaultName = available ? available.name : members[0]?.name || "";
+      const available = members.find((m) => !existingMemberIds.has(m.id));
+      const defaultMember = available ?? members[0] ?? null;
 
       const updatedSplits: ProductionCostSplit[] = [
         ...current.splits,
-        { memberName: defaultName, amount: 0, notes: "" },
+        {
+          memberId: defaultMember ? defaultMember.id : null,
+          memberName: defaultMember ? defaultMember.name : "Vendor / Eksternal",
+          amount: 0,
+          notes: "",
+        },
       ];
-      const totalAmount = updatedSplits.reduce(
+      const nextTotal = updatedSplits.reduce(
         (sum, s) => sum + (Number(s.amount) || 0),
         0
       );
-      next[itemIndex] = { ...current, splits: updatedSplits, totalAmount };
+      next[itemIndex] = { ...current, splits: updatedSplits, totalAmount: nextTotal };
       return next;
     });
   }
@@ -286,11 +399,11 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
       if (!current) return prev;
       const next = [...prev];
       const updatedSplits = current.splits.filter((_, sIdx) => sIdx !== splitIndex);
-      const totalAmount = updatedSplits.reduce(
+      const nextTotal = updatedSplits.reduce(
         (sum, s) => sum + (Number(s.amount) || 0),
         0
       );
-      next[itemIndex] = { ...current, splits: updatedSplits, totalAmount };
+      next[itemIndex] = { ...current, splits: updatedSplits, totalAmount: nextTotal };
       return next;
     });
   }
@@ -311,16 +424,16 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
         ...targetSplit,
         ...updates,
       };
-      const totalAmount = updatedSplits.reduce(
+      const nextTotal = updatedSplits.reduce(
         (sum, s) => sum + (Number(s.amount) || 0),
         0
       );
-      next[itemIndex] = { ...current, splits: updatedSplits, totalAmount };
+      next[itemIndex] = { ...current, splits: updatedSplits, totalAmount: nextTotal };
       return next;
     });
   }
 
-  // Task management
+  // Task management (berbasis memberId)
   function handleUpdateTask(index: number, updates: Partial<PlanTask>) {
     setTasks((prev) => {
       const current = prev[index];
@@ -340,26 +453,26 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
       next[index] = {
         ...current,
         isAllTeam: isNowAllTeam,
-        assignees: isNowAllTeam ? members.map((m) => m.name) : [],
+        assigneeMemberIds: [],
       };
       return next;
     });
   }
 
-  function handleToggleAssignee(index: number, memberName: string) {
+  function handleToggleAssignee(index: number, memberId: string) {
     setTasks((prev) => {
       const current = prev[index];
       if (!current) return prev;
       const next = [...prev];
-      const exists = current.assignees.includes(memberName);
+      const exists = current.assigneeMemberIds.includes(memberId);
       const newAssignees = exists
-        ? current.assignees.filter((a) => a !== memberName)
-        : [...current.assignees, memberName];
+        ? current.assigneeMemberIds.filter((id) => id !== memberId)
+        : [...current.assigneeMemberIds, memberId];
 
       next[index] = {
         ...current,
         isAllTeam: false,
-        assignees: newAssignees,
+        assigneeMemberIds: newAssignees,
       };
       return next;
     });
@@ -373,7 +486,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
       weight: 5,
       details: "",
       isAllTeam: false,
-      assignees: [],
+      assigneeMemberIds: [],
       notes: "",
     };
     setTasks((prev) => [...prev, newTask]);
@@ -382,7 +495,6 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
   function handleRemoveTask(index: number) {
     setTasks((prev) => {
       const next = prev.filter((_, idx) => idx !== index);
-      // Re-index order numbers
       return next.map((t, idx) => ({ ...t, orderNumber: idx + 1 }));
     });
   }
@@ -390,32 +502,60 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
   function handleResetTemplate() {
     if (
       !window.confirm(
-        "Reset seluruh tahapan kerja ke 13 template default dari CSV?"
+        "Reset seluruh tahapan kerja ke 13 template default berbasis peran tim (TeamRole)?"
       )
     ) {
       return;
     }
 
-    const defaultTasks: PlanTask[] = DEFAULT_CONTRIBUTION_TASKS.map((t) => {
-      let assignees: string[] = [];
-      if (t.isAllTeam) {
-        assignees = members.map((m) => m.name);
-      } else if (t.defaultPic) {
-        assignees = [t.defaultPic];
-      }
-      return {
-        orderNumber: t.orderNumber,
-        title: t.title,
-        weight: t.weight,
-        details: t.details,
-        isAllTeam: t.isAllTeam,
-        assignees,
-        notes: t.notes ?? "",
-      };
-    });
+    const defaultTasks: PlanTask[] = DEFAULT_CONTRIBUTION_TASKS.map((t) => ({
+      orderNumber: t.orderNumber,
+      title: t.title,
+      weight: t.weight,
+      details: t.details,
+      isAllTeam: t.isAllTeam,
+      assigneeMemberIds: resolveDefaultTaskAssigneeMemberIds(t, members),
+      notes: t.notes ?? "",
+    }));
 
     setTasks(defaultTasks);
     toast.success("Tahapan kerja di-reset ke template standar");
+  }
+
+  function buildSavePayload(targetStatus: string) {
+    return {
+      title,
+      brandId,
+      totalAmount,
+      objective,
+      planType,
+      howTo,
+      notes,
+      status: targetStatus,
+      members: members.map((m) => ({
+        id: m.id,
+        staffId: m.staffId,
+        teamRoleId: m.teamRoleId ?? null,
+      })),
+      tasks: tasks.map((t, idx) => ({
+        orderNumber: t.orderNumber || idx + 1,
+        title: t.title,
+        weight: t.weight,
+        details: t.details ?? "",
+        isAllTeam: t.isAllTeam,
+        assigneeMemberIds: t.isAllTeam ? [] : t.assigneeMemberIds,
+        notes: t.notes ?? "",
+      })),
+      productionCosts: productionCosts.map((c) => ({
+        notes: c.notes ?? "",
+        totalAmount: c.totalAmount,
+        splits: c.splits.map((s) => ({
+          memberId: s.memberId ?? null,
+          amount: s.amount,
+          notes: s.notes ?? "",
+        })),
+      })),
+    };
   }
 
   async function handleSave(newStatus?: string) {
@@ -425,27 +565,23 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
       const res = await fetch(`/api/inhouse/contributions/${planId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          brandId,
-          brandName: brandName || null,
-          totalAmount,
-          objective,
-          planType,
-          howTo,
-          notes,
-          status: targetStatus,
-          members,
-          tasks,
-          productionCosts,
-        }),
+        body: JSON.stringify(buildSavePayload(targetStatus)),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Gagal menyimpan perubahan");
 
-      if (newStatus) setStatus(newStatus);
-      toast.success(newStatus === "ACTIVE" ? "Contribution plan diaktifkan!" : "Contribution plan berhasil disimpan");
+      if (data.plan) {
+        applyPlanState(data.plan as PlanData);
+      } else if (newStatus) {
+        setStatus(newStatus);
+      }
+
+      toast.success(
+        newStatus === "ACTIVE"
+          ? "Contribution plan diaktifkan!"
+          : "Contribution plan berhasil disimpan"
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menyimpan");
     } finally {
@@ -456,25 +592,18 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
   async function handleExportPdf() {
     setExportingPdf(true);
     try {
-      // First auto-save any unsaved edits so the PDF matches current inputs
-      await fetch(`/api/inhouse/contributions/${planId}`, {
+      const saveRes = await fetch(`/api/inhouse/contributions/${planId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          brandId,
-          brandName: brandName || null,
-          totalAmount,
-          objective,
-          planType,
-          howTo,
-          notes,
-          status,
-          members,
-          tasks,
-          productionCosts,
-        }),
+        body: JSON.stringify(buildSavePayload(status)),
       });
+      const saveJson = await saveRes.json().catch(() => ({}));
+      if (!saveRes.ok) {
+        throw new Error(saveJson.error || "Gagal menyimpan sebelum export PDF");
+      }
+      if (saveJson.plan) {
+        applyPlanState(saveJson.plan as PlanData);
+      }
 
       const res = await fetch(`/api/inhouse/contributions/${planId}/pdf`);
       if (!res.ok) {
@@ -529,15 +658,15 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                   status === "DRAFT"
                     ? "border-amber-400 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 text-xs font-semibold"
                     : status === "ACTIVE"
-                    ? "border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-xs font-semibold"
-                    : "text-xs"
+                      ? "border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-xs font-semibold"
+                      : "text-xs"
                 }
               >
                 {status}
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Sesuaikan bobot job, tentukan PIC kontributor, dan hitung pembagian fee.
+              Sesuaikan bobot job, tentukan PIC kontributor berbasis Master Data, dan hitung pembagian fee.
             </p>
           </div>
         </div>
@@ -589,7 +718,11 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center justify-between">
-            <span>{canReadSensitive ? "Informasi Brand & Total Kontrak" : "Informasi Brand & Plan"}</span>
+            <span>
+              {canReadSensitive
+                ? "Informasi Brand & Total Kontrak"
+                : "Informasi Brand & Plan"}
+            </span>
             {canReadSensitive && (
               <Badge variant="outline" className="text-xs font-normal">
                 {formatRupiah(totalAmount)}
@@ -602,70 +735,70 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             disabled={!canWrite}
             className="grid grid-cols-1 md:grid-cols-3 gap-4 disabled:opacity-90"
           >
-          <div className="space-y-1.5">
-            <Label htmlFor="plan-title">Judul Contribution Plan</Label>
-            <Input
-              id="plan-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Contribution Plan CAU - Brand ABC"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>Brand / Klien</Label>
-            <MasterCombobox
-              endpoint="/api/master/brands"
-              value={brandId}
-              selectedLabel={brandName}
-              onChange={(id, item) => {
-                setBrandId(id);
-                setBrandName(item?.name ?? "");
-              }}
-              placeholder="— Pilih brand dari Master Data —"
-              searchPlaceholder="Cari atau tambah brand..."
-              allowCreate={canWrite && canCreateMaster}
-              disabled={!canWrite}
-              createLabel="Tambah brand baru"
-              renderMeta={(it) => it.industry ?? null}
-            />
-          </div>
-
-          {canReadSensitive && (
             <div className="space-y-1.5">
-              <Label htmlFor="total-amount">Total Brand Masuk (Rp)</Label>
+              <Label htmlFor="plan-title">Judul Contribution Plan</Label>
               <Input
-                id="total-amount"
-                type="number"
-                min="0"
-                step="10000"
-                value={totalAmount}
-                onChange={(e) =>
-                  setTotalAmount(parseInt(e.target.value, 10) || 0)
-                }
+                id="plan-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Contribution Plan CAU - Brand ABC"
               />
             </div>
-          )}
 
-          <div className="space-y-1.5 md:col-span-2">
-            <Label htmlFor="plan-objective">Objective (Tujuan)</Label>
-            <Input
-              id="plan-objective"
-              value={objective}
-              onChange={(e) => setObjective(e.target.value)}
-              placeholder="Membagi skema pembagian kerja..."
-            />
-          </div>
+            <div className="space-y-1.5">
+              <Label>Brand / Klien</Label>
+              <MasterCombobox
+                endpoint="/api/master/brands"
+                value={brandId}
+                selectedLabel={brandName}
+                onChange={(id, item) => {
+                  setBrandId(id);
+                  setBrandName(item?.name ?? "");
+                }}
+                placeholder="— Pilih brand dari Master Data —"
+                searchPlaceholder="Cari atau tambah brand..."
+                allowCreate={canWrite && canCreateMaster}
+                disabled={!canWrite}
+                createLabel="Tambah brand baru"
+                renderMeta={(it) => it.industry ?? null}
+              />
+            </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="plan-type">Skema / Type</Label>
-            <Input
-              id="plan-type"
-              value={planType}
-              onChange={(e) => setPlanType(e.target.value)}
-              placeholder="Type A, dll."
-            />
-          </div>
+            {canReadSensitive && (
+              <div className="space-y-1.5">
+                <Label htmlFor="total-amount">Total Brand Masuk (Rp)</Label>
+                <Input
+                  id="total-amount"
+                  type="number"
+                  min="0"
+                  step="10000"
+                  value={totalAmount}
+                  onChange={(e) =>
+                    setTotalAmount(parseInt(e.target.value, 10) || 0)
+                  }
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5 md:col-span-2">
+              <Label htmlFor="plan-objective">Objective (Tujuan)</Label>
+              <Input
+                id="plan-objective"
+                value={objective}
+                onChange={(e) => setObjective(e.target.value)}
+                placeholder="Membagi skema pembagian kerja..."
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="plan-type">Skema / Type</Label>
+              <Input
+                id="plan-type"
+                value={planType}
+                onChange={(e) => setPlanType(e.target.value)}
+                placeholder="Type A, dll."
+              />
+            </div>
           </fieldset>
         </CardContent>
       </Card>
@@ -682,7 +815,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
               </Badge>
             </CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Pilih siapa saja tim yang berkontribusi pada rencana pembagian fee ini.
+              Anggota diambil dari Master Data Staf dengan peran kerja dari Master Peran Tim (TeamRole).
             </p>
           </div>
 
@@ -690,7 +823,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setAddUserOpen(true)}
+              onClick={() => setAddMemberOpen(true)}
               className="gap-1.5"
             >
               <UserPlus className="h-3.5 w-3.5" />
@@ -707,29 +840,59 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                   : "Belum ada kontributor dipilih."}
               </p>
             ) : (
-              members.map((m) => (
-                <div
-                  key={m.name}
-                  className="flex items-center gap-2 px-3 py-1.5 bg-muted/80 rounded-full text-xs font-medium border"
-                >
-                  <span>{m.name}</span>
-                  {m.role && (
-                    <span className="text-[10px] text-muted-foreground">
-                      ({m.role})
-                    </span>
-                  )}
-                  {canWrite && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveMember(m.name)}
-                      className="text-muted-foreground hover:text-destructive transition ml-1"
-                      title="Hapus dari kontributor"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              ))
+              members.map((m) => {
+                const roleOptions =
+                  m.teamRoleId && !teamRoles.some((r) => r.id === m.teamRoleId)
+                    ? [
+                        ...teamRoles,
+                        { id: m.teamRoleId, name: m.teamRoleName || "Peran nonaktif" },
+                      ]
+                    : teamRoles;
+                return (
+                  <div
+                    key={m.id}
+                    className="flex items-center gap-2 px-3 py-1.5 bg-muted/80 rounded-full text-xs font-medium border"
+                  >
+                    <span>{m.name}</span>
+                    {canWrite ? (
+                      <select
+                        aria-label={`Peran tim untuk ${m.name}`}
+                        value={m.teamRoleId ?? ""}
+                        onChange={(e) =>
+                          handleUpdateMemberRole(
+                            m.id,
+                            e.target.value ? e.target.value : null
+                          )
+                        }
+                        className="h-6 rounded-full border bg-background px-2 text-[11px] text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      >
+                        <option value="">Tanpa Peran</option>
+                        {roleOptions.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      m.teamRoleName && (
+                        <span className="text-[10px] text-muted-foreground">
+                          ({m.teamRoleName})
+                        </span>
+                      )
+                    )}
+                    {canWrite && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMember(m.id)}
+                        className="text-muted-foreground hover:text-destructive transition ml-0.5"
+                        title="Hapus dari kontributor"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         </CardContent>
@@ -737,227 +900,258 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
 
       {/* Section: Biaya Produksi (Production Cost) */}
       {canReadSensitive && (
-      <Card className="border-amber-500/30">
-        <CardHeader className="pb-3 flex flex-row items-center justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Receipt className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                <span>Biaya Produksi (Production Cost)</span>
-                <Badge
-                  variant="outline"
-                  className="text-xs bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-300"
-                >
-                  {formatRupiah(calculation.totalProductionCost)}
-                </Badge>
-              </CardTitle>
-            </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Biaya operasional produksi. Biaya ini mengurangi pemasukan brand, dan uang yang terlibat akan langsung ditambahkan ke kontributor terkait di luar persentase.
-            </p>
-          </div>
-
-          {canWrite && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleAddProductionCostItem}
-              className="gap-1.5 border-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah Biaya Produksi
-            </Button>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {productionCosts.length === 0 ? (
-            <div className="py-6 text-center border border-dashed rounded-lg bg-muted/20">
-              <p className="text-xs text-muted-foreground">
-                {canWrite
-                  ? 'Belum ada biaya produksi. Klik "Tambah Biaya Produksi" jika proyek ini memiliki pengeluaran alat, transport, konsumsi, atau sewa.'
-                  : "Belum ada biaya produksi."}
+        <Card className="border-amber-500/30">
+          <CardHeader className="pb-3 flex flex-row items-center justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Receipt className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                  <span>Biaya Produksi (Production Cost)</span>
+                  <Badge
+                    variant="outline"
+                    className="text-xs bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-300"
+                  >
+                    {formatRupiah(calculation.totalProductionCost)}
+                  </Badge>
+                </CardTitle>
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Biaya operasional produksi. Biaya ini mengurangi pemasukan brand, dan uang yang terlibat akan langsung ditambahkan ke kontributor terkait di luar persentase.
               </p>
             </div>
-          ) : (
-            <fieldset disabled={!canWrite} className="space-y-3 disabled:opacity-90">
-              {productionCosts.map((item, itemIdx) => (
-                <div
-                  key={itemIdx}
-                  className="p-3.5 rounded-lg border bg-card/60 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex-1 min-w-[240px]">
-                      <Label className="text-xs font-semibold text-muted-foreground mb-1 block">
-                        Keterangan / Pos Biaya #{itemIdx + 1}
-                      </Label>
-                      <Input
-                        value={item.notes}
-                        onChange={(e) =>
-                          handleUpdateProductionCostNotes(itemIdx, e.target.value)
-                        }
-                        placeholder="e.g. Sewa Kamera & Lighting, Bensin & Tol, Properti Shoot"
-                        className="text-xs h-8"
-                      />
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <div className="text-right">
-                        <span className="text-[10px] text-muted-foreground block">
-                          Total Pos Ini
-                        </span>
-                        <span className="text-xs font-bold text-amber-700 dark:text-amber-400">
-                          {formatRupiah(item.totalAmount)}
-                        </span>
+
+            {canWrite && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleAddProductionCostItem}
+                className="gap-1.5 border-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Biaya Produksi
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {productionCosts.length === 0 ? (
+              <div className="py-6 text-center border border-dashed rounded-lg bg-muted/20">
+                <p className="text-xs text-muted-foreground">
+                  {canWrite
+                    ? 'Belum ada biaya produksi. Klik "Tambah Biaya Produksi" jika proyek ini memiliki pengeluaran alat, transport, konsumsi, atau sewa.'
+                    : "Belum ada biaya produksi."}
+                </p>
+              </div>
+            ) : (
+              <fieldset disabled={!canWrite} className="space-y-3 disabled:opacity-90">
+                {productionCosts.map((item, itemIdx) => (
+                  <div
+                    key={item.id ?? itemIdx}
+                    className="p-3.5 rounded-lg border bg-card/60 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex-1 min-w-[240px]">
+                        <Label className="text-xs font-semibold text-muted-foreground mb-1 block">
+                          Keterangan / Pos Biaya #{itemIdx + 1}
+                        </Label>
+                        <Input
+                          value={item.notes}
+                          onChange={(e) =>
+                            handleUpdateProductionCostNotes(itemIdx, e.target.value)
+                          }
+                          placeholder="e.g. Sewa Kamera & Lighting, Bensin & Tol, Properti Shoot"
+                          className="text-xs h-8"
+                        />
                       </div>
-                      {canWrite && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleRemoveProductionCostItem(itemIdx)}
-                          className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
-                          title="Hapus pos biaya ini"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Sub-alokasi Orang Terlibat & Biaya per Orang */}
-                  <div className="bg-muted/40 p-2.5 rounded-md border space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-muted-foreground">
-                        Orang yang Terlibat & Biaya per Person:
-                      </span>
-                      {canWrite && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleAddSplit(itemIdx)}
-                          className="h-6 text-[11px] px-2 gap-1 text-primary hover:text-primary"
-                        >
-                          <Plus className="h-3 w-3" />
-                          Tambah Orang Terlibat
-                        </Button>
-                      )}
-                    </div>
-
-                    {item.splits.length === 0 ? (
-                      <p className="text-[11px] text-muted-foreground italic py-1">
-                        Belum ada orang dialokasikan untuk biaya ini. Klik &quot;+ Tambah Orang Terlibat&quot;.
-                      </p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {item.splits.map((split, sIdx) => (
-                          <div
-                            key={sIdx}
-                            className="flex flex-wrap items-center gap-2 text-xs"
-                          >
-                            {/* Member Dropdown */}
-                            <select
-                              value={split.memberName}
+                      <div className="flex items-center gap-3">
+                        {item.splits.length === 0 ? (
+                          <div className="w-36">
+                            <Label className="text-[10px] text-muted-foreground block mb-1">
+                              Total Flat (Rp)
+                            </Label>
+                            <Input
+                              type="number"
+                              min="0"
+                              step="10000"
+                              value={item.totalAmount || ""}
                               onChange={(e) =>
-                                handleUpdateSplit(itemIdx, sIdx, {
-                                  memberName: e.target.value,
-                                })
+                                handleUpdateProductionCostAmount(
+                                  itemIdx,
+                                  parseInt(e.target.value, 10) || 0
+                                )
                               }
-                              className="h-8 px-2 text-xs rounded-md border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary w-44"
-                            >
-                              <option value="">-- Pilih Kontributor --</option>
-                              {members.map((m) => (
-                                <option key={m.name} value={m.name}>
-                                  {m.name} {m.role ? `(${m.role})` : ""}
-                                </option>
-                              ))}
-                              <option value="Vendor / Eksternal">
-                                Vendor Eksternal / Kas Umum
-                              </option>
-                            </select>
+                              placeholder="0"
+                              className="h-8 text-xs font-medium"
+                            />
+                          </div>
+                        ) : (
+                          <div className="text-right">
+                            <span className="text-[10px] text-muted-foreground block">
+                              Total Pos Ini
+                            </span>
+                            <span className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                              {formatRupiah(item.totalAmount)}
+                            </span>
+                          </div>
+                        )}
+                        {canWrite && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleRemoveProductionCostItem(itemIdx)}
+                            className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
+                            title="Hapus pos biaya ini"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
 
-                            {/* Amount Input */}
-                            <div className="flex items-center gap-1 w-36">
-                              <span className="text-[11px] text-muted-foreground">
-                                Rp
-                              </span>
+                    {/* Sub-alokasi Orang Terlibat & Biaya per Orang */}
+                    <div className="bg-muted/40 p-2.5 rounded-md border space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-muted-foreground">
+                          Orang yang Terlibat & Biaya per Person:
+                        </span>
+                        {canWrite && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleAddSplit(itemIdx)}
+                            className="h-6 text-[11px] px-2 gap-1 text-primary hover:text-primary"
+                          >
+                            <Plus className="h-3 w-3" />
+                            Tambah Orang Terlibat
+                          </Button>
+                        )}
+                      </div>
+
+                      {item.splits.length === 0 ? (
+                        <p className="text-[11px] text-muted-foreground italic py-1">
+                          Belum ada orang dialokasikan untuk biaya ini (dihitung sebagai biaya flat). Klik &quot;+ Tambah Orang Terlibat&quot; untuk membagi per kontributor.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {item.splits.map((split, sIdx) => (
+                            <div
+                              key={split.id ?? sIdx}
+                              className="flex flex-wrap items-center gap-2 text-xs"
+                            >
+                              {/* Member Dropdown keyed by memberId */}
+                              <select
+                                value={split.memberId ?? EXTERNAL_SPLIT_VALUE}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === EXTERNAL_SPLIT_VALUE) {
+                                    handleUpdateSplit(itemIdx, sIdx, {
+                                      memberId: null,
+                                      memberName: "Vendor / Eksternal",
+                                    });
+                                  } else {
+                                    const chosen = members.find((m) => m.id === val);
+                                    handleUpdateSplit(itemIdx, sIdx, {
+                                      memberId: val,
+                                      memberName: chosen?.name ?? "",
+                                    });
+                                  }
+                                }}
+                                className="h-8 px-2 text-xs rounded-md border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary w-48"
+                              >
+                                {members.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name} {m.teamRoleName ? `(${m.teamRoleName})` : ""}
+                                  </option>
+                                ))}
+                                <option value={EXTERNAL_SPLIT_VALUE}>
+                                  Vendor Eksternal / Kas Umum
+                                </option>
+                              </select>
+
+                              {/* Amount Input */}
+                              <div className="flex items-center gap-1 w-36">
+                                <span className="text-[11px] text-muted-foreground">
+                                  Rp
+                                </span>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="10000"
+                                  value={split.amount || ""}
+                                  onChange={(e) =>
+                                    handleUpdateSplit(itemIdx, sIdx, {
+                                      amount: Math.max(
+                                        0,
+                                        parseInt(e.target.value, 10) || 0
+                                      ),
+                                    })
+                                  }
+                                  placeholder="0"
+                                  className="h-8 text-xs font-medium"
+                                />
+                              </div>
+
+                              {/* Split specific note */}
                               <Input
-                                type="number"
-                                min="0"
-                                step="10000"
-                                value={split.amount || ""}
+                                value={split.notes || ""}
                                 onChange={(e) =>
                                   handleUpdateSplit(itemIdx, sIdx, {
-                                    amount: Math.max(
-                                      0,
-                                      parseInt(e.target.value, 10) || 0
-                                    ),
+                                    notes: e.target.value,
                                   })
                                 }
-                                placeholder="0"
-                                className="h-8 text-xs font-medium"
+                                placeholder="Notes per orang (opsional)"
+                                className="h-8 text-xs flex-1 min-w-[140px]"
                               />
+
+                              {/* Remove Split */}
+                              {canWrite && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSplit(itemIdx, sIdx)}
+                                  className="h-7 w-7 text-muted-foreground hover:text-destructive flex items-center justify-center rounded transition"
+                                  title="Hapus orang ini dari pos biaya"
+                                >
+                                  ×
+                                </button>
+                              )}
                             </div>
-
-                            {/* Split specific note */}
-                            <Input
-                              value={split.notes || ""}
-                              onChange={(e) =>
-                                handleUpdateSplit(itemIdx, sIdx, {
-                                  notes: e.target.value,
-                                })
-                              }
-                              placeholder="Notes per orang (opsional)"
-                              className="h-8 text-xs flex-1 min-w-[140px]"
-                            />
-
-                            {/* Remove Split */}
-                            {canWrite && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveSplit(itemIdx, sIdx)}
-                                className="h-7 w-7 text-muted-foreground hover:text-destructive flex items-center justify-center rounded transition"
-                                title="Hapus orang ini dari pos biaya"
-                              >
-                                ×
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </fieldset>
-          )}
+                ))}
+              </fieldset>
+            )}
 
-          {/* Bottom calculation recap bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t text-xs">
-            <div className="flex flex-wrap items-center gap-4 text-muted-foreground">
-              <span>
-                Total Brand Masuk:{" "}
-                <strong className="text-foreground">
-                  {formatRupiah(totalAmount)}
+            {/* Bottom calculation recap bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t text-xs">
+              <div className="flex flex-wrap items-center gap-4 text-muted-foreground">
+                <span>
+                  Total Brand Masuk:{" "}
+                  <strong className="text-foreground">
+                    {formatRupiah(totalAmount)}
+                  </strong>
+                </span>
+                <span>
+                  Total Biaya Produksi:{" "}
+                  <strong className="text-amber-700 dark:text-amber-400">
+                    - {formatRupiah(calculation.totalProductionCost)}
+                  </strong>
+                </span>
+              </div>
+              <div className="text-right">
+                <span className="text-muted-foreground">
+                  Sisa Pemasukan Brand (Net Dibagi via Bobot Job):{" "}
+                </span>
+                <strong className="text-primary font-bold text-sm ml-1">
+                  {formatRupiah(calculation.netBrandAmount)}
                 </strong>
-              </span>
-              <span>
-                Total Biaya Produksi:{" "}
-                <strong className="text-amber-700 dark:text-amber-400">
-                  - {formatRupiah(calculation.totalProductionCost)}
-                </strong>
-              </span>
+              </div>
             </div>
-            <div className="text-right">
-              <span className="text-muted-foreground">
-                Sisa Pemasukan Brand (Net Dibagi via Bobot Job):{" "}
-              </span>
-              <strong className="text-primary font-bold text-sm ml-1">
-                {formatRupiah(calculation.netBrandAmount)}
-              </strong>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
       )}
 
       {/* Section: Ringkasan Per Orang (Live Results Display) */}
@@ -1010,9 +1204,14 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
               </thead>
               <tbody className="divide-y">
                 {calculation.memberResults.map((m) => (
-                  <tr key={m.name} className="hover:bg-muted/30">
+                  <tr key={m.memberId} className="hover:bg-muted/30">
                     <td className="py-3 px-4 font-semibold text-foreground">
-                      {m.name}
+                      <div>{m.name}</div>
+                      {m.teamRoleName && (
+                        <div className="text-[11px] font-normal text-muted-foreground">
+                          {m.teamRoleName}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-center font-bold text-primary">
                       {m.percentage.toFixed(1).replace(".", ",")}%
@@ -1135,7 +1334,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                 className="text-xs text-muted-foreground hover:text-foreground"
               >
                 <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                Reset Template CSV
+                Reset Template
               </Button>
               <Button size="sm" onClick={handleAddTask} className="gap-1.5">
                 <Plus className="h-3.5 w-3.5" />
@@ -1145,7 +1344,10 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
           )}
         </CardHeader>
         <CardContent className="space-y-4">
-          <fieldset disabled={!canWrite} className="border rounded-lg overflow-x-auto disabled:opacity-90">
+          <fieldset
+            disabled={!canWrite}
+            className="border rounded-lg overflow-x-auto disabled:opacity-90"
+          >
             <table className="w-full text-xs">
               <thead className="bg-muted/60 font-semibold text-muted-foreground border-b">
                 <tr>
@@ -1164,7 +1366,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
               </thead>
               <tbody className="divide-y">
                 {tasks.map((task, idx) => (
-                  <tr key={idx} className="hover:bg-muted/20">
+                  <tr key={task.id ?? idx} className="hover:bg-muted/20">
                     <td className="py-2 px-3 font-semibold text-muted-foreground">
                       {task.orderNumber}
                     </td>
@@ -1213,14 +1415,12 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                         {!task.isAllTeam && (
                           <div className="flex flex-wrap gap-1">
                             {members.map((m) => {
-                              const isSelected = task.assignees.includes(m.name);
+                              const isSelected = task.assigneeMemberIds.includes(m.id);
                               return (
                                 <button
-                                  key={m.name}
+                                  key={m.id}
                                   type="button"
-                                  onClick={() =>
-                                    handleToggleAssignee(idx, m.name)
-                                  }
+                                  onClick={() => handleToggleAssignee(idx, m.id)}
                                   className={`text-[10px] px-2 py-0.5 rounded transition ${
                                     isSelected
                                       ? "bg-primary text-primary-foreground font-semibold"
@@ -1231,7 +1431,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                                 </button>
                               );
                             })}
-                            {task.assignees.length === 0 && (
+                            {task.assigneeMemberIds.length === 0 && (
                               <span className="text-[10px] text-amber-600 dark:text-amber-400 italic">
                                 Belum ada PIC
                               </span>
@@ -1333,86 +1533,76 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
         )}
       </div>
 
-      {/* Modal: Tambah Kontributor */}
+      {/* Modal: Tambah Kontributor dari Master Data Staff + TeamRole */}
       {canWrite && (
-        <Dialog open={addUserOpen} onOpenChange={setAddUserOpen}>
-        <DialogContent className="sm:max-w-[480px]">
-          <DialogHeader>
-            <DialogTitle>Tambah Tim Kontributor</DialogTitle>
-          </DialogHeader>
+        <Dialog open={addMemberOpen} onOpenChange={setAddMemberOpen}>
+          <DialogContent className="sm:max-w-[480px]">
+            <DialogHeader>
+              <DialogTitle>Tambah Tim Kontributor</DialogTitle>
+            </DialogHeader>
 
-          <div className="py-3 space-y-4">
-            <div>
-              <Label className="text-xs font-semibold text-muted-foreground mb-2 block">
-                Pilih Dari User Sistem CAU:
-              </Label>
-              <div className="grid grid-cols-2 gap-2">
-                {systemUsers.map((u) => {
-                  const already = members.some(
-                    (m) => m.name.toLowerCase() === u.name.toLowerCase()
-                  );
-                  return (
-                    <Button
-                      key={u.id}
-                      type="button"
-                      variant={already ? "secondary" : "outline"}
-                      disabled={already}
-                      onClick={() => handleAddExistingUser(u)}
-                      className="justify-between text-xs h-9"
-                    >
-                      <span className="font-semibold">{u.name}</span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {already ? "✓ Ada" : `+ ${u.role}`}
-                      </span>
-                    </Button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="border-t pt-3">
-              <Label
-                htmlFor="custom-name"
-                className="text-xs font-semibold text-muted-foreground mb-1.5 block"
-              >
-                Atau Tambah Nama Kontributor Kustom:
-              </Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="custom-name"
-                  value={customMemberName}
-                  onChange={(e) => setCustomMemberName(e.target.value)}
-                  placeholder="Nama anggota / talent luar..."
-                  className="text-xs h-9"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddCustomMember();
-                    }
+            <div className="py-3 space-y-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  Staf / Kontributor (Master Data) *
+                </Label>
+                <MasterCombobox
+                  endpoint="/api/master/staff"
+                  value={selectedStaffId}
+                  selectedLabel={selectedStaffName}
+                  onChange={(id, item) => {
+                    setSelectedStaffId(id);
+                    setSelectedStaffName(item?.name ?? "");
                   }}
+                  placeholder="— Pilih staf internal atau eksternal —"
+                  searchPlaceholder="Cari atau tambah staf baru..."
+                  allowCreate={canCreateMaster}
+                  createLabel="Tambah staf eksternal baru"
+                  buildCreatePayload={(name) => ({ name, type: "EXTERNAL" })}
+                  renderMeta={(it) =>
+                    it.type === "EXTERNAL" ? "Eksternal" : "Internal"
+                  }
                 />
-                <Button
-                  type="button"
-                  onClick={handleAddCustomMember}
-                  className="text-xs h-9"
-                >
-                  Tambah
-                </Button>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  Peran Kerja / Team Role (Opsional)
+                </Label>
+                <MasterCombobox
+                  endpoint="/api/master/team-roles"
+                  value={selectedTeamRoleId}
+                  selectedLabel={selectedTeamRoleName}
+                  onChange={(id, item) => {
+                    setSelectedTeamRoleId(id);
+                    setSelectedTeamRoleName(item?.name ?? "");
+                  }}
+                  placeholder="— Pilih peran kerja (Creator, Editor, PM, dll.) —"
+                  searchPlaceholder="Cari atau tambah peran tim..."
+                  allowCreate={canCreateMaster}
+                  createLabel="Tambah peran tim baru"
+                />
               </div>
             </div>
-          </div>
 
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setAddUserOpen(false)}
-            >
-              Tutup
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAddMemberOpen(false)}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                onClick={handleAddMasterMember}
+                disabled={!selectedStaffId}
+              >
+                Tambah Kontributor
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

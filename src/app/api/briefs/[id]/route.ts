@@ -77,7 +77,6 @@ export const GET = withAuth<{ id: string }>(
           select: {
             id: true,
             campaignName: true,
-            brandName: true,
             brand: { select: { name: true } },
             startDate: true,
             endDate: true,
@@ -101,16 +100,16 @@ export const GET = withAuth<{ id: string }>(
       brief: redactBrief(
         {
           ...brief,
-          brandName: brief.brand?.name ?? brief.brandName,
+          brandName: brief.brand.name,
           brandContact: brief.contact
             ? formatBrandContactDisplay(brief.contact)
-            : brief.brandContact,
-          source: brief.leadSource?.name ?? brief.source,
-          packageType: brief.package?.name ?? brief.packageType,
+            : null,
+          source: brief.leadSource?.name ?? null,
+          packageType: brief.package?.name ?? null,
           assignedTo:
             staffAssignees.length > 0
               ? staffAssignees.map((s) => s.name).join(", ")
-              : brief.assignedTo,
+              : null,
           staffIds: staffAssignees.map((s) => s.id),
           staffAssignees,
           inquiryDate: brief.inquiryDate.toISOString(),
@@ -122,7 +121,7 @@ export const GET = withAuth<{ id: string }>(
             ? {
                 id: brief.campaign.id,
                 campaignName: brief.campaign.campaignName,
-                brandName: brief.campaign.brand?.name ?? brief.campaign.brandName,
+                brandName: brief.campaign.brand.name,
                 startDate: brief.campaign.startDate.toISOString(),
                 endDate: brief.campaign.endDate.toISOString(),
               }
@@ -192,70 +191,47 @@ export const PATCH = withAuth<{ id: string }>(
       const data: Record<string, unknown> = {};
       let effectiveBrandId = existing.brandId;
 
-      if (parsed.brandId !== undefined) {
-        if (parsed.brandId !== existing.brandId) {
-          const brand = await resolveActiveBrand(prisma, parsed.brandId);
-          data.brandId = brand.id;
-          data.brandName = brand.name;
-          effectiveBrandId = brand.id;
-          // Jika brand berubah dan brandContactId tidak ikut dikirim, reset kontak lama
-          if (parsed.brandContactId === undefined) {
-            data.brandContactId = null;
-            data.brandContact = null;
-          }
-        } else {
-          // Brand sama seperti saat ini: sinkronkan nama terkini (izinkan simpan brief lama yang brand-nya nonaktif)
-          const currentBrand = await prisma.brand.findUnique({
-            where: { id: parsed.brandId },
-            select: { name: true },
-          });
-          if (currentBrand) data.brandName = currentBrand.name;
+      if (parsed.brandId !== undefined && parsed.brandId !== existing.brandId) {
+        const brand = await resolveActiveBrand(prisma, parsed.brandId);
+        data.brandId = brand.id;
+        effectiveBrandId = brand.id;
+        // Jika brand berubah dan brandContactId tidak ikut dikirim, reset kontak lama
+        if (parsed.brandContactId === undefined) {
+          data.brandContactId = null;
         }
       }
 
       if (parsed.brandContactId !== undefined) {
         if (parsed.brandContactId === null) {
           data.brandContactId = null;
-          data.brandContact = null;
         } else if (
           parsed.brandContactId !== existing.brandContactId ||
           effectiveBrandId !== existing.brandId
         ) {
-          if (!effectiveBrandId) {
-            return NextResponse.json(
-              { error: "Pilih brand terlebih dahulu sebelum memilih kontak" },
-              { status: 400 }
-            );
-          }
           const contact = await resolveActiveBrandContact(
             prisma,
             parsed.brandContactId,
             effectiveBrandId
           );
           data.brandContactId = contact.id;
-          data.brandContact = formatBrandContactDisplay(contact);
         }
       }
 
       if (parsed.leadSourceId !== undefined) {
         if (parsed.leadSourceId === null) {
           data.leadSourceId = null;
-          data.source = null;
         } else if (parsed.leadSourceId !== existing.leadSourceId) {
           const source = await resolveActiveLeadSource(prisma, parsed.leadSourceId);
           data.leadSourceId = source.id;
-          data.source = source.name;
         }
       }
 
       if (parsed.packageId !== undefined) {
         if (parsed.packageId === null) {
           data.packageId = null;
-          data.packageType = null;
         } else if (parsed.packageId !== existing.packageId) {
           const pkg = await resolveActivePackage(prisma, parsed.packageId);
           data.packageId = pkg.id;
-          data.packageType = pkg.name;
         }
       }
 
@@ -265,7 +241,6 @@ export const PATCH = withAuth<{ id: string }>(
         const uniqueIds = Array.from(new Set(parsed.staffIds));
         if (uniqueIds.length === 0) {
           staffList = [];
-          data.assignedTo = null;
         } else {
           const existingAssignees = await prisma.briefAssignee.findMany({
             where: { briefId: id },
@@ -288,7 +263,6 @@ export const PATCH = withAuth<{ id: string }>(
           }
           const byId = new Map(allStaff.map((s) => [s.id, s]));
           staffList = uniqueIds.map((sid) => byId.get(sid)!);
-          data.assignedTo = staffList.map((s) => s.name).join(", ");
         }
       }
 

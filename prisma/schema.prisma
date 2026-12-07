@@ -118,16 +118,14 @@ model ChannelConfig {
 /// Campaign for brand client
 model Campaign {
   id           String   @id @default(uuid()) @db.Uuid
-  brandName    String   @map("brand_name")
   brandLogoUrl String?  @map("brand_logo_url")
   campaignName String   @map("campaign_name")
-  packageType  String?  @map("package_type")
   startDate    DateTime @map("start_date")
   endDate      DateTime @map("end_date")
   notes        String?  @db.Text
 
-  brandId   String?  @map("brand_id") @db.Uuid
-  brand     Brand?   @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  brandId   String   @map("brand_id") @db.Uuid
+  brand     Brand    @relation(fields: [brandId], references: [id], onDelete: Restrict)
   packageId String?  @map("package_id") @db.Uuid
   package   Package? @relation(fields: [packageId], references: [id], onDelete: Restrict)
 
@@ -251,15 +249,11 @@ model InhouseVideo {
 
 model Brief {
   id              String      @id @default(uuid()) @db.Uuid
-  brandName       String
-  brandContact    String?
   inquiryDate     DateTime
-  source          String?
   status          BriefStatus @default(INQUIRY)
 
   campaignName    String?
   description     String?
-  packageType     String?
   customPrice     Int?
   deliverables    String?
   startDate       DateTime?
@@ -267,12 +261,11 @@ model Brief {
   viewsGuarantee  Int?
   requirements    String?
 
-  assignedTo      String?
   internalNotes   String?
   brandNotes      String?
 
-  brandId         String?       @map("brand_id") @db.Uuid
-  brand           Brand?        @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  brandId         String        @map("brand_id") @db.Uuid
+  brand           Brand         @relation(fields: [brandId], references: [id], onDelete: Restrict)
   brandContactId  String?       @map("brand_contact_id") @db.Uuid
   contact         BrandContact? @relation(fields: [brandContactId], references: [id], onDelete: Restrict)
   leadSourceId    String?       @map("lead_source_id") @db.Uuid
@@ -303,7 +296,6 @@ model ContributionPlan {
   campaignId  String?   @unique @map("campaign_id") @db.Uuid
   campaign    Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   title       String
-  brandName   String?   @map("brand_name")
   brandId     String?   @map("brand_id") @db.Uuid
   brand       Brand?    @relation(fields: [brandId], references: [id], onDelete: Restrict)
   totalAmount BigInt    @default(0) @map("total_amount")
@@ -330,14 +322,12 @@ model ContributionPlanMember {
   id         String  @id @default(uuid()) @db.Uuid
   planId     String  @map("plan_id") @db.Uuid
   userId     String? @map("user_id") @db.Uuid
-  staffId    String? @map("staff_id") @db.Uuid
+  staffId    String  @map("staff_id") @db.Uuid
   teamRoleId String? @map("team_role_id") @db.Uuid
-  name       String
-  role       String?
 
   plan     ContributionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
   user     User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
-  staff    Staff?           @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  staff    Staff            @relation(fields: [staffId], references: [id], onDelete: Restrict)
   teamRole TeamRole?        @relation(fields: [teamRoleId], references: [id], onDelete: Restrict)
 
   taskAssignees ContributionTaskAssignee[]
@@ -351,15 +341,14 @@ model ContributionPlanMember {
 }
 
 model ContributionTask {
-  id          String   @id @default(uuid()) @db.Uuid
-  planId      String   @map("plan_id") @db.Uuid
-  orderNumber Int      @map("order_number")
+  id          String  @id @default(uuid()) @db.Uuid
+  planId      String  @map("plan_id") @db.Uuid
+  orderNumber Int     @map("order_number")
   title       String
   weight      Float
-  details     String?  @db.Text
-  isAllTeam   Boolean  @default(false) @map("is_all_team")
-  assignees   String[] @default([])
-  notes       String?  @db.Text
+  details     String? @db.Text
+  isAllTeam   Boolean @default(false) @map("is_all_team")
+  notes       String? @db.Text
 
   plan          ContributionPlan           @relation(fields: [planId], references: [id], onDelete: Cascade)
   taskAssignees ContributionTaskAssignee[]
@@ -373,7 +362,6 @@ model ContributionProductionCost {
   planId      String   @map("plan_id") @db.Uuid
   notes       String?  @db.Text
   totalAmount BigInt   @default(0) @map("total_amount")
-  splits      Json     @default("[]") // Array<{ memberName: string; amount: number; notes?: string }>
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -547,17 +535,17 @@ model ContributionTaskAssignee {
   @@map("contribution_task_assignees")
 }
 
-/// Relasi split biaya produksi ke ContributionPlanMember (pengganti JSON ContributionProductionCost.splits).
+/// Relasi split biaya produksi ke ContributionPlanMember (memberId null = Vendor Eksternal / Kas Umum).
 model ContributionProductionCostSplit {
   id        String   @id @default(uuid()) @db.Uuid
   costId    String   @map("cost_id") @db.Uuid
-  memberId  String   @map("member_id") @db.Uuid
+  memberId  String?  @map("member_id") @db.Uuid
   amount    BigInt   @default(0)
   notes     String?  @db.Text
   createdAt DateTime @default(now()) @map("created_at")
 
   cost   ContributionProductionCost @relation(fields: [costId], references: [id], onDelete: Cascade)
-  member ContributionPlanMember     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  member ContributionPlanMember?    @relation(fields: [memberId], references: [id], onDelete: Cascade)
 
   @@index([costId])
   @@index([memberId])

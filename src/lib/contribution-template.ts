@@ -4,7 +4,11 @@ export interface DefaultTaskTemplate {
   weight: number;
   details: string;
   isAllTeam: boolean;
-  defaultPic?: string;
+  /**
+   * Nama peran kerja (master TeamRole) default untuk auto-assign saat pembuatan template baru.
+   * Bukan nama orang hardcoded — mengacu pada master data TeamRole (PM, Scriptwriter, Editor, dll.).
+   */
+  defaultTeamRole?: string;
   notes?: string;
 }
 
@@ -15,7 +19,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     weight: 2.0,
     details: "Menerima brief awal dan merespons pertanyaan dasar.",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
   {
     orderNumber: 2,
@@ -23,7 +27,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     weight: 5.0,
     details: "Menentukan harga, deadline, dan batasan kerja yang disepakati.",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
   {
     orderNumber: 3,
@@ -32,7 +36,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     details:
       "Proses kreatif memeras otak meracik ide, hook, dan jalan cerita yang sesuai brief.",
     isAllTeam: false,
-    defaultPic: "Aqza",
+    defaultTeamRole: "Scriptwriter",
   },
   {
     orderNumber: 4,
@@ -41,7 +45,6 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     details:
       "Tahap persetujuan naskah (baik secara internal maupun ke pihak brand) agar tidak ada salah arah sebelum shoot.",
     isAllTeam: true,
-    defaultPic: "All team",
   },
   {
     orderNumber: 5,
@@ -50,7 +53,6 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     details:
       "Tahap paling menguras energi fisik, mengatur alat, menyesuaikan mood, dan berakting.",
     isAllTeam: true,
-    defaultPic: "All team",
   },
   {
     orderNumber: 6,
@@ -59,6 +61,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     details:
       "Membutuhkan ketelitian tinggi untuk transisi, color grading, subtitle, dan memastikan video enak ditonton.",
     isAllTeam: false,
+    defaultTeamRole: "Editor",
   },
   {
     orderNumber: 7,
@@ -66,7 +69,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     weight: 2.0,
     details: "Mengirimkan draft video (watermarked) ke klien untuk direview.",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
   {
     orderNumber: 8,
@@ -75,7 +78,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     details:
       "Proses administrasi pencairan invoice dan mendistribusikan profit sesuai kesepakatan persentase.",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
   {
     orderNumber: 9,
@@ -83,7 +86,6 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     weight: 10.0,
     details: "Minimal Per orang harus buat 1 video / weekly",
     isAllTeam: true,
-    defaultPic: "All team",
   },
   {
     orderNumber: 10,
@@ -92,7 +94,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     details:
       "(Poin Tambahan) Pengecekan internal sebelum video dikirim, dan melayani permintaan revisi (biasanya minor) dari klien.",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
   {
     orderNumber: 11,
@@ -100,7 +102,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     weight: 1.0,
     details: "Revisi Mingguan",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
   {
     orderNumber: 12,
@@ -108,7 +110,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     weight: 1.0,
     details: "-",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
   {
     orderNumber: 13,
@@ -116,7 +118,7 @@ export const DEFAULT_CONTRIBUTION_TASKS: DefaultTaskTemplate[] = [
     weight: 1.0,
     details: "-",
     isAllTeam: false,
-    defaultPic: "Juan",
+    defaultTeamRole: "PM",
   },
 ];
 
@@ -124,12 +126,34 @@ export const DEFAULT_OBJECTIVE =
   "Membagi skema pembagian kerja di CAU, jika ada brand masuk untuk menghasilkan hasil yang transparan & sesuai dengan kontribusi dalam pembuatan video";
 
 export const DEFAULT_PLAN_TYPE =
-  "Type A: Brand Masuk tanpa pitching (chat lewat manager Juan)";
+  "Type A: Brand Masuk tanpa pitching (chat lewat manager)";
 
 export const DEFAULT_HOW_TO = "Based On Kesepakatan";
 
+/**
+ * Memetakan template default task ke daftar memberId berdasarkan peran kerja (TeamRole).
+ * Untuk task `isAllTeam`, mengembalikan array kosong karena distribusi all-team dihitung
+ * dinamis atas seluruh member plan.
+ */
+export function resolveDefaultTaskAssigneeMemberIds(
+  task: DefaultTaskTemplate,
+  members: Array<{ id: string; teamRoleName?: string | null }>
+): string[] {
+  if (task.isAllTeam || !task.defaultTeamRole) {
+    return [];
+  }
+  const targetRole = task.defaultTeamRole.trim().toLowerCase();
+  return members
+    .filter((m) => (m.teamRoleName ?? "").trim().toLowerCase() === targetRole)
+    .map((m) => m.id);
+}
+
 export interface ProductionCostSplit {
-  memberName: string;
+  id?: string;
+  /** ID ContributionPlanMember penerima biaya produksi, atau null untuk Vendor Eksternal / Kas Umum. */
+  memberId: string | null;
+  /** Nama tampilan hasil resolusi relasi Staff (hanya untuk display/PDF, bukan kunci kalkulasi). */
+  memberName?: string;
   amount: number;
   notes?: string;
 }
@@ -141,9 +165,39 @@ export interface ProductionCostItem {
   splits: ProductionCostSplit[];
 }
 
+export interface ContributionMemberInput {
+  id: string;
+  name: string;
+  staffId?: string | null;
+  userId?: string | null;
+  teamRoleId?: string | null;
+  teamRoleName?: string | null;
+}
+
+export interface ContributionTaskInput {
+  title: string;
+  weight: number;
+  isAllTeam: boolean;
+  assigneeMemberIds: string[];
+}
+
+export interface ContributionProductionCostInput {
+  notes?: string | null;
+  totalAmount?: number | bigint;
+  splits?: Array<{
+    memberId: string | null;
+    amount: number;
+    notes?: string | null;
+  }>;
+}
+
 export interface MemberCalculation {
+  memberId: string;
+  staffId?: string | null;
   name: string;
   userId?: string | null;
+  teamRoleId?: string | null;
+  teamRoleName?: string | null;
   percentage: number;
   feeFromPercentage: number;
   productionCost: number;
@@ -167,26 +221,25 @@ export interface ContributionCalculationResult {
   memberResults: MemberCalculation[];
 }
 
+/**
+ * Menghitung pembagian persentase, fee bersih, dan biaya produksi per kontributor
+ * sepenuhnya berbasis `memberId` (tanpa pencocokan string nama).
+ */
 export function calculateContribution(
   totalAmount: number,
-  members: Array<{ name: string; userId?: string | null }>,
-  tasks: Array<{
-    title: string;
-    weight: number;
-    isAllTeam: boolean;
-    assignees: string[];
-  }>,
-  productionCosts?: Array<{
-    notes?: string | null;
-    totalAmount?: number | bigint;
-    splits?: Array<{ memberName: string; amount: number; notes?: string }> | unknown;
-  }>
+  members: ContributionMemberInput[],
+  tasks: ContributionTaskInput[],
+  productionCosts?: ContributionProductionCostInput[]
 ): ContributionCalculationResult {
   const memberMap = new Map<
     string,
     {
+      memberId: string;
+      staffId?: string | null;
       name: string;
       userId?: string | null;
+      teamRoleId?: string | null;
+      teamRoleName?: string | null;
       percentage: number;
       productionCost: number;
       breakdown: Array<{
@@ -198,17 +251,20 @@ export function calculateContribution(
   >();
 
   for (const m of members) {
-    const key = m.name.trim().toLowerCase();
-    memberMap.set(key, {
+    memberMap.set(m.id, {
+      memberId: m.id,
+      staffId: m.staffId ?? null,
       name: m.name.trim(),
-      userId: m.userId,
+      userId: m.userId ?? null,
+      teamRoleId: m.teamRoleId ?? null,
+      teamRoleName: m.teamRoleName ?? null,
       percentage: 0,
       productionCost: 0,
       breakdown: [],
     });
   }
 
-  // 1. Calculate Production Costs and per-member allocation
+  // 1. Hitung total biaya produksi & alokasi per member berdasarkan memberId
   let totalProductionCost = 0;
   if (Array.isArray(productionCosts)) {
     for (const cost of productionCosts) {
@@ -217,10 +273,11 @@ export function calculateContribution(
         for (const s of rawSplits) {
           const splitAmount = Math.max(0, Math.round(Number(s.amount) || 0));
           totalProductionCost += splitAmount;
-          const sKey = (s.memberName || "").trim().toLowerCase();
-          const target = memberMap.get(sKey);
-          if (target) {
-            target.productionCost += splitAmount;
+          if (s.memberId) {
+            const target = memberMap.get(s.memberId);
+            if (target) {
+              target.productionCost += splitAmount;
+            }
           }
         }
       } else {
@@ -233,12 +290,12 @@ export function calculateContribution(
     }
   }
 
-  // Net brand amount distributed based on task percentage
+  // Nilai bersih brand yang dibagi berdasarkan persentase bobot task
   const netBrandAmount = Math.max(0, totalAmount - totalProductionCost);
 
   const memberCount = members.length;
 
-  // 2. Distribute task percentages
+  // 2. Distribusikan persentase bobot task berbasis memberId
   for (const task of tasks) {
     const taskWeight = Number(task.weight) || 0;
     if (taskWeight <= 0) continue;
@@ -247,8 +304,7 @@ export function calculateContribution(
       if (memberCount > 0) {
         const share = taskWeight / memberCount;
         for (const m of members) {
-          const key = m.name.trim().toLowerCase();
-          const target = memberMap.get(key);
+          const target = memberMap.get(m.id);
           if (target) {
             target.percentage += share;
             target.breakdown.push({
@@ -260,15 +316,15 @@ export function calculateContribution(
         }
       }
     } else {
-      // Find matching assignees among plan members
-      const activeAssignees = (task.assignees || [])
-        .map((a) => a.trim().toLowerCase())
-        .filter((a) => a && memberMap.has(a));
+      // Deduplikasi memberId dan pastikan hanya member aktif pada plan ini yang dihitung
+      const activeAssigneeIds = Array.from(
+        new Set(task.assigneeMemberIds || [])
+      ).filter((memberId) => memberId && memberMap.has(memberId));
 
-      if (activeAssignees.length > 0) {
-        const share = taskWeight / activeAssignees.length;
-        for (const aKey of activeAssignees) {
-          const target = memberMap.get(aKey);
+      if (activeAssigneeIds.length > 0) {
+        const share = taskWeight / activeAssigneeIds.length;
+        for (const assigneeId of activeAssigneeIds) {
+          const target = memberMap.get(assigneeId);
           if (target) {
             target.percentage += share;
             target.breakdown.push({
@@ -282,10 +338,9 @@ export function calculateContribution(
     }
   }
 
-  // 3. Compile member results with exact balanced allocation (Largest Remainder Method)
+  // 3. Susun hasil per member dengan pembulatan seimbang (Largest Remainder Method)
   const rawPercentages = members.map((m) => {
-    const key = m.name.trim().toLowerCase();
-    const item = memberMap.get(key);
+    const item = memberMap.get(m.id);
     return item ? item.percentage : 0;
   });
 
@@ -293,14 +348,14 @@ export function calculateContribution(
   const targetAllocatedPercentage =
     Math.round(totalRawPercentage * 100) / 100;
 
-  // Allocate percentage in basis points (hundredths of a percent) so sum matches targetAllocatedPercentage exactly
+  // Alokasikan persentase dalam basis points (seperseratus persen) agar total tepat
   const hundredths = allocateIntegers(
     Math.round(targetAllocatedPercentage * 100),
     rawPercentages
   );
   const roundedPercentages = hundredths.map((h) => h / 100);
 
-  // Allocate netBrandAmount among members so sum(feeFromPercentage) matches targetAllocatedAmount exactly
+  // Alokasikan netBrandAmount agar jumlah feeFromPercentage sama persis dengan targetAllocatedAmount
   const targetAllocatedAmount = Math.round(
     (targetAllocatedPercentage / 100) * netBrandAmount
   );
@@ -314,8 +369,7 @@ export function calculateContribution(
   let totalAllocatedAmount = 0;
 
   members.forEach((m, idx) => {
-    const key = m.name.trim().toLowerCase();
-    const item = memberMap.get(key);
+    const item = memberMap.get(m.id);
     const percentage = roundedPercentages[idx] ?? 0;
     const feeFromPercentage = allocatedFees[idx] ?? 0;
     const prodCost = item ? item.productionCost : 0;
@@ -325,8 +379,12 @@ export function calculateContribution(
     totalAllocatedAmount += feeFromPercentage;
 
     memberResults.push({
+      memberId: m.id,
+      staffId: m.staffId ?? null,
       name: m.name.trim(),
-      userId: m.userId,
+      userId: m.userId ?? null,
+      teamRoleId: m.teamRoleId ?? null,
+      teamRoleName: m.teamRoleName ?? null,
       percentage,
       feeFromPercentage,
       productionCost: prodCost,
