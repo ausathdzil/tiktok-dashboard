@@ -12,6 +12,8 @@ pnpm build        # prisma generate && next build
 pnpm start        # production server
 pnpm lint         # next lint (ESLint flat config in eslint.config.mjs)
 pnpm typecheck    # tsc --noEmit
+pnpm test         # vitest run
+pnpm test:watch   # vitest
 
 pnpm db:migrate   # prisma migrate dev
 pnpm db:seed      # runs tsx prisma/seed.ts (inserts dummy videos)
