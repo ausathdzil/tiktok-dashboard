@@ -136,6 +136,19 @@ async function main() {
   const summary = await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
 
+    const masterTableCount = await queryCount(
+      tx,
+      sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_name = 'staff'
+      `
+    );
+    if (masterTableCount === 0) {
+      return { mode: "pre-expand" as const };
+    }
+
     const columns = columnMetaSchema.array().parse(
       await tx.$queryRaw`
         SELECT table_name::text, column_name::text, is_nullable::text
@@ -206,93 +219,106 @@ async function main() {
       ),
     };
 
-    // Validasi perhitungan ID-based pada seluruh ContributionPlan
-    const plans = await tx.contributionPlan.findMany({
-      include: {
-        members: {
-          include: {
-            staff: { select: { id: true, name: true } },
-            teamRole: { select: { id: true, name: true } },
-          },
-          orderBy: { id: "asc" },
-        },
-        tasks: {
-          include: {
-            taskAssignees: { select: { memberId: true } },
-          },
-          orderBy: { orderNumber: "asc" },
-        },
-        productionCosts: {
-          include: {
-            costSplits: {
-              select: { memberId: true, amount: true, notes: true },
-              orderBy: { id: "asc" },
-            },
-          },
-          orderBy: { id: "asc" },
-        },
-      },
-      orderBy: { createdAt: "asc" },
-    });
+    const membersStaffNullCount = await queryCount(
+      tx,
+      sql`SELECT COUNT(*)::int AS cnt FROM contribution_plan_members WHERE staff_id IS NULL`
+    );
 
+    // Validasi perhitungan ID-based pada seluruh ContributionPlan (aman hanya bila staff_id tidak NULL)
+    let plansChecked = 0;
     const calculationErrors: string[] = [];
-    for (const plan of plans) {
-      const calc = calculateContribution(
-        Number(plan.totalAmount),
-        plan.members.map((m) => ({
-          id: m.id,
-          staffId: m.staffId,
-          name: m.staff.name,
-          userId: m.userId,
-          teamRoleId: m.teamRoleId,
-          teamRoleName: m.teamRole?.name ?? null,
-        })),
-        plan.tasks.map((t) => ({
-          title: t.title,
-          weight: t.weight,
-          isAllTeam: t.isAllTeam,
-          assigneeMemberIds: t.taskAssignees.map((ta) => ta.memberId),
-        })),
-        plan.productionCosts.map((c) => ({
-          notes: c.notes,
-          totalAmount: Number(c.totalAmount),
-          splits: c.costSplits.map((cs) => ({
-            memberId: cs.memberId,
-            amount: Number(cs.amount),
-            notes: cs.notes,
-          })),
-        }))
-      );
+    if (membersStaffNullCount === 0) {
+      const plans = await tx.contributionPlan.findMany({
+        include: {
+          members: {
+            include: {
+              staff: { select: { id: true, name: true } },
+              teamRole: { select: { id: true, name: true } },
+            },
+            orderBy: { id: "asc" },
+          },
+          tasks: {
+            include: {
+              taskAssignees: { select: { memberId: true } },
+            },
+            orderBy: { orderNumber: "asc" },
+          },
+          productionCosts: {
+            include: {
+              costSplits: {
+                select: { memberId: true, amount: true, notes: true },
+                orderBy: { id: "asc" },
+              },
+            },
+            orderBy: { id: "asc" },
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      });
+      plansChecked = plans.length;
 
-      // Verifikasi determinisme: rename nama staff tidak boleh mengubah angka perhitungan
-      const renamedCalc = calculateContribution(
-        Number(plan.totalAmount),
-        plan.members.map((m, idx) => ({
-          id: m.id,
-          staffId: m.staffId,
-          name: `Renamed Staff #${idx}`,
-          userId: m.userId,
-          teamRoleId: m.teamRoleId,
-          teamRoleName: m.teamRole?.name ?? null,
-        })),
-        plan.tasks.map((t) => ({
-          title: t.title,
-          weight: t.weight,
-          isAllTeam: t.isAllTeam,
-          assigneeMemberIds: t.taskAssignees.map((ta) => ta.memberId),
-        })),
-        plan.productionCosts.map((c) => ({
-          notes: c.notes,
-          totalAmount: Number(c.totalAmount),
-          splits: c.costSplits.map((cs) => ({
-            memberId: cs.memberId,
-            amount: Number(cs.amount),
-            notes: cs.notes,
+      for (const plan of plans) {
+        const calc = calculateContribution(
+          Number(plan.totalAmount),
+          plan.members.map((m) => ({
+            id: m.id,
+            staffId: m.staffId,
+            name: m.staff.name,
+            userId: m.userId,
+            teamRoleId: m.teamRoleId,
+            teamRoleName: m.teamRole?.name ?? null,
           })),
-        }))
-      );
+          plan.tasks.map((t) => ({
+            title: t.title,
+            weight: t.weight,
+            isAllTeam: t.isAllTeam,
+            assigneeMemberIds: t.taskAssignees.map((ta) => ta.memberId),
+          })),
+          plan.productionCosts.map((c) => ({
+            notes: c.notes,
+            totalAmount: Number(c.totalAmount),
+            splits: c.costSplits.map((cs) => ({
+              memberId: cs.memberId,
+              amount: Number(cs.amount),
+              notes: cs.notes,
+            })),
+          }))
+        );
 
-      calculationErrors.push(...compareCalculations(plan.title, calc, renamedCalc));
+        // Verifikasi determinisme: rename nama staff tidak boleh mengubah angka perhitungan
+        const renamedCalc = calculateContribution(
+          Number(plan.totalAmount),
+          plan.members.map((m, idx) => ({
+            id: m.id,
+            staffId: m.staffId,
+            name: `Renamed Staff #${idx}`,
+            userId: m.userId,
+            teamRoleId: m.teamRoleId,
+            teamRoleName: m.teamRole?.name ?? null,
+          })),
+          plan.tasks.map((t) => ({
+            title: t.title,
+            weight: t.weight,
+            isAllTeam: t.isAllTeam,
+            assigneeMemberIds: t.taskAssignees.map((ta) => ta.memberId),
+          })),
+          plan.productionCosts.map((c) => ({
+            notes: c.notes,
+            totalAmount: Number(c.totalAmount),
+            splits: c.costSplits.map((cs) => ({
+              memberId: cs.memberId,
+              amount: Number(cs.amount),
+              notes: cs.notes,
+            })),
+          }))
+        );
+
+        calculationErrors.push(...compareCalculations(plan.title, calc, renamedCalc));
+      }
+    } else {
+      calculationErrors.push(
+        `Dilewati: ${membersStaffNullCount} baris contribution_plan_members masih memiliki staff_id NULL`
+      );
     }
 
     if (isContractApplied) {
@@ -308,7 +334,7 @@ async function main() {
       const nullFkGaps = {
         briefsBrandNull: await queryCount(tx, sql`SELECT COUNT(*)::int AS cnt FROM briefs WHERE brand_id IS NULL`),
         campaignsBrandNull: await queryCount(tx, sql`SELECT COUNT(*)::int AS cnt FROM campaigns WHERE brand_id IS NULL`),
-        membersStaffNull: await queryCount(tx, sql`SELECT COUNT(*)::int AS cnt FROM contribution_plan_members WHERE staff_id IS NULL`),
+        membersStaffNull: membersStaffNullCount,
       };
 
       return {
@@ -320,7 +346,7 @@ async function main() {
         usersWithoutStaff,
         staffLinkedToUsers,
         counts,
-        plansChecked: plans.length,
+        plansChecked,
         calculationErrors,
       };
     }
@@ -424,10 +450,18 @@ async function main() {
       usersWithoutStaff,
       staffLinkedToUsers,
       counts,
-      plansChecked: plans.length,
+      plansChecked,
       calculationErrors,
     };
   });
+
+  if (summary.mode === "pre-expand") {
+    console.log(
+      "ℹ️  Tabel Master Data belum dibuat (Migration A belum diterapkan). " +
+        "Melewati verifikasi pra-migrasi; verifikasi penuh akan dijalankan setelah migrasi."
+    );
+    return;
+  }
 
   if (summary.mode === "post-contract") {
     console.log("# Verifikasi Master Data — Post-Contract (Migration B, #9)\n");

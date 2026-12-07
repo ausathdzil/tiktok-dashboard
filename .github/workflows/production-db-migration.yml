@@ -69,7 +69,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version: '24.14.1'
 
       - name: Install frozen toolchain without Production secrets
         env:
@@ -78,6 +78,8 @@ jobs:
         run: |
           set -euo pipefail
           corepack enable
+          corepack prepare pnpm@11.1.1 --activate
+          [[ "$(pnpm --version)" == '11.1.1' ]]
           pnpm install --frozen-lockfile
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';

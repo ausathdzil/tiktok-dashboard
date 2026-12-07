@@ -172,7 +172,7 @@ WHERE br."lead_source_id" IS NULL
   AND btrim(regexp_replace(COALESCE(br."source", ''), '\s+', ' ', 'g')) <> ''
   AND ls."normalized_name" = lower(btrim(regexp_replace(br."source", '\s+', ' ', 'g')));
 
--- 2d. TeamRoles (non-auth) & Staff catch-up
+-- 2d. TeamRoles (non-auth), Users 1:1 Staff, BriefAssignees & Member Staff catch-up
 INSERT INTO "team_roles" ("id", "name", "normalized_name", "is_active", "created_at", "updated_at")
 SELECT gen_random_uuid(), src.display_name, src.norm_name, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 FROM (
@@ -194,15 +194,52 @@ WHERE m."team_role_id" IS NULL
   AND btrim(regexp_replace(m."role", '\s+', ' ', 'g')) NOT IN ('ADMIN', 'EDITOR', 'VIEWER')
   AND tr."normalized_name" = lower(btrim(regexp_replace(m."role", '\s+', ' ', 'g')));
 
+-- Pastikan setiap User yang dibuat setelah Migration A juga memiliki Staff 1:1
+INSERT INTO "staff" ("id", "name", "normalized_name", "email", "type", "is_active", "user_id", "created_at", "updated_at")
+SELECT
+  gen_random_uuid(),
+  btrim(regexp_replace(u."name", '\s+', ' ', 'g')),
+  CASE
+    WHEN EXISTS (
+      SELECT 1 FROM "staff" s
+      WHERE s."normalized_name" = lower(btrim(regexp_replace(u."name", '\s+', ' ', 'g')))
+    )
+      THEN lower(btrim(regexp_replace(u."name", '\s+', ' ', 'g'))) || ' (' || lower(u."email") || ')'
+    ELSE lower(btrim(regexp_replace(u."name", '\s+', ' ', 'g')))
+  END,
+  u."email",
+  'INTERNAL'::"StaffType",
+  true,
+  u."id",
+  CURRENT_TIMESTAMP,
+  CURRENT_TIMESTAMP
+FROM "users" u
+WHERE NOT EXISTS (
+  SELECT 1 FROM "staff" s WHERE s."user_id" = u."id"
+)
+ON CONFLICT ("user_id") DO NOTHING;
+
+-- Pastikan staf eksternal dari contribution_plan_members.name dan briefs."assignedTo" tersedia di tabel staff
 INSERT INTO "staff" ("id", "name", "normalized_name", "type", "is_active", "created_at", "updated_at")
 SELECT gen_random_uuid(), src.display_name, src.norm_name, 'EXTERNAL'::"StaffType", true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 FROM (
-  SELECT DISTINCT ON (lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))))
-    btrim(regexp_replace("name", '\s+', ' ', 'g')) AS display_name,
-    lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))) AS norm_name
-  FROM "contribution_plan_members"
-  WHERE "staff_id" IS NULL
-    AND btrim(regexp_replace(COALESCE("name", ''), '\s+', ' ', 'g')) <> ''
+  SELECT DISTINCT ON (norm_name) norm_name, display_name
+  FROM (
+    SELECT
+      btrim(regexp_replace("name", '\s+', ' ', 'g')) AS display_name,
+      lower(btrim(regexp_replace("name", '\s+', ' ', 'g'))) AS norm_name
+    FROM "contribution_plan_members"
+    WHERE "staff_id" IS NULL
+      AND btrim(regexp_replace(COALESCE("name", ''), '\s+', ' ', 'g')) <> ''
+    UNION ALL
+    SELECT
+      btrim(regexp_replace(raw_pic, '\s+', ' ', 'g')) AS display_name,
+      lower(btrim(regexp_replace(raw_pic, '\s+', ' ', 'g'))) AS norm_name
+    FROM "briefs" br
+    CROSS JOIN LATERAL unnest(string_to_array(br."assignedTo", ',')) AS raw_pic
+    WHERE btrim(regexp_replace(COALESCE(raw_pic, ''), '\s+', ' ', 'g')) <> ''
+  ) u
+  ORDER BY norm_name, display_name
 ) src
 ON CONFLICT ("normalized_name") DO NOTHING;
 
@@ -219,6 +256,22 @@ FROM "staff" s
 WHERE m."staff_id" IS NULL
   AND btrim(regexp_replace(COALESCE(m."name", ''), '\s+', ' ', 'g')) <> ''
   AND s."normalized_name" = lower(btrim(regexp_replace(m."name", '\s+', ' ', 'g')));
+
+-- Catch-up brief_assignees untuk brief yang ditulis dengan "assignedTo" sebelum switch
+INSERT INTO "brief_assignees" ("brief_id", "staff_id", "created_at")
+SELECT DISTINCT
+  br."id",
+  s."id",
+  CURRENT_TIMESTAMP
+FROM "briefs" br
+CROSS JOIN LATERAL unnest(string_to_array(br."assignedTo", ',')) AS raw_pic
+JOIN "staff" s
+  ON s."normalized_name" = lower(btrim(regexp_replace(raw_pic, '\s+', ' ', 'g')))
+WHERE btrim(regexp_replace(COALESCE(raw_pic, ''), '\s+', ' ', 'g')) <> ''
+  AND NOT EXISTS (
+    SELECT 1 FROM "brief_assignees" existing WHERE existing."brief_id" = br."id"
+  )
+ON CONFLICT ("brief_id", "staff_id") DO NOTHING;
 
 -- 2e. ContributionTaskAssignees catch-up (untuk task non-all-team yang belum punya relasi)
 WITH canonical_plan_members AS (
@@ -303,11 +356,6 @@ WHERE btrim(regexp_replace(COALESCE(s.elem->>'memberName', ''), '\s+', ' ', 'g')
         FROM "contribution_production_cost_splits" existing
         WHERE existing."cost_id" = c."id"
           AND existing."member_id" IS NULL
-          AND existing."amount" = CASE
-            WHEN btrim(COALESCE(s.elem->>'amount', '')) ~ '^-?[0-9]+(\.[0-9]+)?$'
-              THEN GREATEST(0, ROUND(btrim(s.elem->>'amount')::numeric))::bigint
-            ELSE 0
-          END
       )
     )
   );
@@ -317,6 +365,14 @@ DO $$
 DECLARE
   gap_count integer;
 BEGIN
+  SELECT COUNT(*) INTO gap_count
+  FROM "users" u
+  LEFT JOIN "staff" s ON s."user_id" = u."id"
+  WHERE s."id" IS NULL;
+  IF gap_count > 0 THEN
+    RAISE EXCEPTION 'Pre-contract gate gagal: % user tidak memiliki relasi staff 1:1', gap_count;
+  END IF;
+
   SELECT COUNT(*) INTO gap_count FROM "briefs" WHERE "brand_id" IS NULL;
   IF gap_count > 0 THEN
     RAISE EXCEPTION 'Pre-contract gate gagal: % baris briefs memiliki brand_id NULL', gap_count;
@@ -330,6 +386,16 @@ BEGIN
   SELECT COUNT(*) INTO gap_count FROM "contribution_plan_members" WHERE "staff_id" IS NULL;
   IF gap_count > 0 THEN
     RAISE EXCEPTION 'Pre-contract gate gagal: % baris contribution_plan_members memiliki staff_id NULL', gap_count;
+  END IF;
+
+  SELECT COUNT(*) INTO gap_count
+  FROM "briefs" br
+  WHERE btrim(regexp_replace(COALESCE(br."assignedTo", ''), '\s+', ' ', 'g')) <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM "brief_assignees" ba WHERE ba."brief_id" = br."id"
+    );
+  IF gap_count > 0 THEN
+    RAISE EXCEPTION 'Pre-contract gate gagal: % baris briefs punya assignedTo tetapi brief_assignees kosong', gap_count;
   END IF;
 
   SELECT COUNT(*) INTO gap_count

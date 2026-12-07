@@ -320,7 +320,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
         return {
           ...c,
           splits: updatedSplits,
-          totalAmount: updatedSplits.length > 0 ? nextTotal : c.totalAmount,
+          totalAmount: c.splits.length > 0 ? nextTotal : c.totalAmount,
         };
       })
     );
