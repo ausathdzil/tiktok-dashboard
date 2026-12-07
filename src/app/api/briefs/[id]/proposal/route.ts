@@ -4,6 +4,7 @@ import { renderToStream } from "@react-pdf/renderer";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { withAuth } from "@/lib/authz";
+import { formatBrandContactDisplay } from "@/lib/master-data-server";
 import { ProposalReportPDF, ProposalReportData } from "@/components/pdf/ProposalReport";
 
 const log = createLogger({ module: "api/briefs/[id]/proposal" });
@@ -15,6 +16,11 @@ export const GET = withAuth<{ id: string }>(
 
     const brief = await prisma.brief.findUnique({
       where: { id },
+      include: {
+        brand: { select: { name: true } },
+        contact: { select: { name: true, position: true, phone: true, email: true } },
+        package: { select: { name: true } },
+      },
     });
 
     if (!brief) {
@@ -73,13 +79,19 @@ export const GET = withAuth<{ id: string }>(
       };
     }
 
+    const resolvedBrandName = brief.brand?.name ?? brief.brandName;
+    const resolvedBrandContact = brief.contact
+      ? formatBrandContactDisplay(brief.contact)
+      : brief.brandContact;
+    const resolvedPackageType = brief.package?.name ?? brief.packageType;
+
     // Build proposal data
     const data: ProposalReportData = {
-      brandName: brief.brandName,
-      brandContact: brief.brandContact,
+      brandName: resolvedBrandName,
+      brandContact: resolvedBrandContact,
       campaignName: brief.campaignName,
       description: brief.description,
-      packageType: brief.packageType,
+      packageType: resolvedPackageType,
       customPrice: brief.customPrice,
       deliverables: brief.deliverables,
       startDate: brief.startDate.toISOString(),
@@ -109,7 +121,7 @@ export const GET = withAuth<{ id: string }>(
     log.info(
       {
         briefId: id,
-        brand: brief.brandName,
+        brand: resolvedBrandName,
         campaign: brief.campaignName,
       },
       "Generated proposal PDF"
@@ -117,7 +129,7 @@ export const GET = withAuth<{ id: string }>(
 
     const filename =
       "Proposal_" +
-      brief.brandName.replace(/[^a-z0-9]/gi, "_") +
+      resolvedBrandName.replace(/[^a-z0-9]/gi, "_") +
       "_" +
       brief.campaignName.replace(/[^a-z0-9]/gi, "_") +
       ".pdf";

@@ -9,21 +9,30 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { ArrowLeft, Save } from "lucide-react";
 
-const SOURCES = ["TikTok DM", "Instagram DM", "Email", "WhatsApp", "Referral", "Other"];
+import { can } from "@/lib/permissions";
+import {
+  MasterCombobox,
+  MasterMultiCombobox,
+} from "@/components/master/master-combobox";
 
 export default function NewBriefPage() {
   const router = useRouter();
   const { data: session } = useSession();
   const role = session?.user?.role;
+  const canCreateMaster = can(role, "master:write");
   const today = new Date().toISOString().split("T")[0] ?? "";
 
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
+    brandId: null as string | null,
     brandName: "",
-    brandContact: "",
+    brandContactId: null as string | null,
+    brandContactLabel: "",
     inquiryDate: today,
-    source: "",
-    assignedTo: "",
+    leadSourceId: null as string | null,
+    leadSourceLabel: "",
+    staffIds: [] as string[],
+    staffItems: [] as Array<{ id: string; name: string }>,
     internalNotes: "",
   });
 
@@ -37,13 +46,9 @@ export default function NewBriefPage() {
     return null;
   }
 
-  function update<K extends keyof typeof form>(key: K, value: string) {
-    setForm((f) => ({ ...f, [key]: value }));
-  }
-
   async function handleSubmit() {
-    if (!form.brandName.trim()) {
-      toast.error("Brand name wajib diisi");
+    if (!form.brandId) {
+      toast.error("Brand wajib dipilih dari Master Data");
       return;
     }
     if (!form.inquiryDate) {
@@ -57,12 +62,12 @@ export default function NewBriefPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          brandName: form.brandName.trim(),
-          brandContact: form.brandContact.trim() || null,
+          brandId: form.brandId,
+          brandContactId: form.brandContactId,
           inquiryDate: form.inquiryDate,
-          source: form.source || null,
+          leadSourceId: form.leadSourceId,
           status: "INQUIRY",
-          assignedTo: form.assignedTo.trim() || null,
+          staffIds: form.staffIds,
           internalNotes: form.internalNotes.trim() || null,
         }),
       });
@@ -98,58 +103,121 @@ export default function NewBriefPage() {
       <Card>
         <CardHeader>
           <CardTitle>Inquiry Details</CardTitle>
-          <CardDescription>Info dasar brand yang nge-DM</CardDescription>
+          <CardDescription>Pilih data brand, kontak PIC, sumber lead, dan staf PIC dari Master Data</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <Field
-            label="Brand Name *"
-            value={form.brandName}
-            onChange={(v) => update("brandName", v)}
-            placeholder="EBI Fest, EVOS, BINUS, dll"
-          />
+          <div>
+            <label className="text-sm font-medium">Brand *</label>
+            <MasterCombobox
+              endpoint="/api/master/brands"
+              value={form.brandId}
+              selectedLabel={form.brandName}
+              onChange={(id, item) =>
+                setForm((f) => ({
+                  ...f,
+                  brandId: id,
+                  brandName: item?.name ?? "",
+                  // Reset kontak jika brand berganti
+                  brandContactId: id !== f.brandId ? null : f.brandContactId,
+                  brandContactLabel: id !== f.brandId ? "" : f.brandContactLabel,
+                }))
+              }
+              placeholder="— Pilih brand —"
+              searchPlaceholder="Cari atau tambah brand..."
+              allowCreate={canCreateMaster}
+              createLabel="Tambah brand baru"
+              renderMeta={(it) => it.industry ?? null}
+              clearable={false}
+              className="mt-1"
+            />
+          </div>
 
-          <Field
-            label="Brand Contact"
-            value={form.brandContact}
-            onChange={(v) => update("brandContact", v)}
-            placeholder="Nama PIC + nomor / email (optional)"
-          />
+          <div>
+            <label className="text-sm font-medium">Brand Contact (PIC Brand)</label>
+            <MasterCombobox
+              endpoint={form.brandId ? `/api/master/brands/${form.brandId}/contacts` : null}
+              value={form.brandContactId}
+              selectedLabel={form.brandContactLabel}
+              onChange={(id, item) =>
+                setForm((f) => ({
+                  ...f,
+                  brandContactId: id,
+                  brandContactLabel: item?.name ?? "",
+                }))
+              }
+              placeholder={
+                form.brandId
+                  ? "— Pilih kontak PIC brand (opsional) —"
+                  : "Pilih brand terlebih dahulu"
+              }
+              searchPlaceholder="Cari atau tambah kontak..."
+              emptyText="Belum ada kontak untuk brand ini"
+              allowCreate={canCreateMaster && !!form.brandId}
+              createLabel="Tambah kontak baru"
+              renderMeta={(it) =>
+                [it.position, it.phone, it.email].filter(Boolean).join(" · ") || null
+              }
+              disabled={!form.brandId}
+              className="mt-1"
+            />
+          </div>
 
           <div className="grid grid-cols-2 gap-4">
-            <Field
-              label="Inquiry Date *"
-              type="date"
-              value={form.inquiryDate}
-              onChange={(v) => update("inquiryDate", v)}
-            />
+            <div>
+              <label className="text-sm font-medium">Inquiry Date *</label>
+              <input
+                type="date"
+                value={form.inquiryDate}
+                onChange={(e) => setForm((f) => ({ ...f, inquiryDate: e.target.value }))}
+                className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+            </div>
 
             <div>
               <label className="text-sm font-medium">Source</label>
-              <select
-                value={form.source}
-                onChange={(e) => update("source", e.target.value)}
-                className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm"
-              >
-                <option value="">— Pilih source —</option>
-                {SOURCES.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
+              <MasterCombobox
+                endpoint="/api/master/lead-sources"
+                value={form.leadSourceId}
+                selectedLabel={form.leadSourceLabel}
+                onChange={(id, item) =>
+                  setForm((f) => ({
+                    ...f,
+                    leadSourceId: id,
+                    leadSourceLabel: item?.name ?? "",
+                  }))
+                }
+                placeholder="— Pilih source —"
+                searchPlaceholder="Cari sumber lead..."
+                allowCreate={canCreateMaster}
+                createLabel="Tambah sumber lead"
+                className="mt-1"
+              />
             </div>
           </div>
 
-          <Field
-            label="Assigned To"
-            value={form.assignedTo}
-            onChange={(v) => update("assignedTo", v)}
-            placeholder="Salman, Aqza, Irfan, Juan (optional)"
-          />
+          <div>
+            <label className="text-sm font-medium">Assigned To (Staf PIC)</label>
+            <MasterMultiCombobox
+              endpoint="/api/master/staff"
+              values={form.staffIds}
+              selectedItems={form.staffItems}
+              onChange={(ids, items) =>
+                setForm((f) => ({ ...f, staffIds: ids, staffItems: items }))
+              }
+              placeholder="Pilih satu atau lebih staf PIC (opsional)"
+              searchPlaceholder="Cari atau tambah staf..."
+              allowCreate={canCreateMaster}
+              createLabel="Tambah staf baru"
+              renderMeta={(it) => it.email ?? it.nickname ?? null}
+              className="mt-1"
+            />
+          </div>
 
           <div>
             <label className="text-sm font-medium">Internal Notes</label>
             <textarea
               value={form.internalNotes}
-              onChange={(e) => update("internalNotes", e.target.value)}
+              onChange={(e) => setForm((f) => ({ ...f, internalNotes: e.target.value }))}
               placeholder="Catatan internal team (optional)"
               rows={3}
               className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm resize-y"
@@ -162,33 +230,6 @@ export default function NewBriefPage() {
           </Button>
         </CardContent>
       </Card>
-    </div>
-  );
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-  placeholder,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  type?: string;
-  placeholder?: string;
-}) {
-  return (
-    <div>
-      <label className="text-sm font-medium">{label}</label>
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm"
-      />
     </div>
   );
 }

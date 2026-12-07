@@ -9,18 +9,23 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { ArrowLeft, Save } from "lucide-react";
 
-const PACKAGE_TYPES = ["Mapres", "Kating Gaul", "Cumlaude", "Custom"];
+import { can } from "@/lib/permissions";
+import { formatRupiah } from "@/lib/contribution-template";
+import { MasterCombobox } from "@/components/master/master-combobox";
 
 export default function NewCampaignPage() {
   const router = useRouter();
   const { data: session } = useSession();
   const role = session?.user?.role;
+  const canCreateMaster = can(role, "master:write");
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
+    brandId: null as string | null,
     brandName: "",
     campaignName: "",
-    packageType: "",
+    packageId: null as string | null,
+    packageLabel: "",
     startDate: "",
     endDate: "",
     brandLogoUrl: "",
@@ -37,14 +42,9 @@ export default function NewCampaignPage() {
     return null;
   }
 
-  function update<K extends keyof typeof form>(key: K, value: string) {
-    setForm((f) => ({ ...f, [key]: value }));
-  }
-
   async function handleSubmit() {
-    // Validation
-    if (!form.brandName.trim()) {
-      toast.error("Brand name wajib diisi");
+    if (!form.brandId) {
+      toast.error("Brand wajib dipilih dari Master Data");
       return;
     }
     if (!form.campaignName.trim()) {
@@ -66,9 +66,9 @@ export default function NewCampaignPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          brandName: form.brandName.trim(),
+          brandId: form.brandId,
           campaignName: form.campaignName.trim(),
-          packageType: form.packageType || null,
+          packageId: form.packageId,
           startDate: form.startDate,
           endDate: form.endDate,
           brandLogoUrl: form.brandLogoUrl.trim() || null,
@@ -91,7 +91,10 @@ export default function NewCampaignPage() {
   return (
     <div className="container mx-auto py-8 max-w-2xl">
       <div className="mb-6">
-        <Link href="/dashboard/campaigns" className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground mb-4">
+        <Link
+          href="/dashboard/campaigns"
+          className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground mb-4"
+        >
           <ArrowLeft className="mr-1 h-4 w-4" />
           Back to campaigns
         </Link>
@@ -104,35 +107,64 @@ export default function NewCampaignPage() {
       <Card>
         <CardHeader>
           <CardTitle>Campaign Details</CardTitle>
-          <CardDescription>Info dasar campaign</CardDescription>
+          <CardDescription>Pilih brand dan paket dari Master Data</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <Field
-            label="Brand Name *"
-            value={form.brandName}
-            onChange={(v) => update("brandName", v)}
-            placeholder="EBI Fest, EVOS, BINUS, dll"
-          />
+          <div>
+            <label className="text-sm font-medium">Brand *</label>
+            <MasterCombobox
+              endpoint="/api/master/brands"
+              value={form.brandId}
+              selectedLabel={form.brandName}
+              onChange={(id, item) =>
+                setForm((f) => ({
+                  ...f,
+                  brandId: id,
+                  brandName: item?.name ?? "",
+                  brandLogoUrl: id !== f.brandId ? (item?.logoUrl ?? "") : f.brandLogoUrl,
+                }))
+              }
+              placeholder="— Pilih brand —"
+              searchPlaceholder="Cari atau tambah brand..."
+              allowCreate={canCreateMaster}
+              createLabel="Tambah brand baru"
+              renderMeta={(it) => it.industry ?? null}
+              clearable={false}
+              className="mt-1"
+            />
+          </div>
 
           <Field
             label="Campaign Name *"
             value={form.campaignName}
-            onChange={(v) => update("campaignName", v)}
+            onChange={(v) => setForm((f) => ({ ...f, campaignName: v }))}
             placeholder="EBI Fest 2026 Promo, EVOS Mobile Legend Tournament"
           />
 
           <div>
             <label className="text-sm font-medium">Package Type</label>
-            <select
-              value={form.packageType}
-              onChange={(e) => update("packageType", e.target.value)}
-              className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm"
-            >
-              <option value="">— Pilih package —</option>
-              {PACKAGE_TYPES.map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
+            <MasterCombobox
+              endpoint="/api/master/packages"
+              value={form.packageId}
+              selectedLabel={form.packageLabel}
+              onChange={(id, item) =>
+                setForm((f) => ({
+                  ...f,
+                  packageId: id,
+                  packageLabel: item?.name ?? "",
+                }))
+              }
+              placeholder="— Pilih paket —"
+              searchPlaceholder="Cari paket..."
+              allowCreate={canCreateMaster}
+              createLabel="Tambah paket baru"
+              renderMeta={(it) =>
+                it.basePrice !== null && it.basePrice !== undefined
+                  ? formatRupiah(it.basePrice)
+                  : null
+              }
+              className="mt-1"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -140,20 +172,20 @@ export default function NewCampaignPage() {
               label="Start Date *"
               type="date"
               value={form.startDate}
-              onChange={(v) => update("startDate", v)}
+              onChange={(v) => setForm((f) => ({ ...f, startDate: v }))}
             />
             <Field
               label="End Date *"
               type="date"
               value={form.endDate}
-              onChange={(v) => update("endDate", v)}
+              onChange={(v) => setForm((f) => ({ ...f, endDate: v }))}
             />
           </div>
 
           <Field
-            label="Brand Logo URL"
+            label="Brand Logo URL (opsional, default dari Master Brand)"
             value={form.brandLogoUrl}
-            onChange={(v) => update("brandLogoUrl", v)}
+            onChange={(v) => setForm((f) => ({ ...f, brandLogoUrl: v }))}
             placeholder="https://example.com/logo.png (optional)"
           />
 
@@ -161,7 +193,7 @@ export default function NewCampaignPage() {
             <label className="text-sm font-medium">Notes</label>
             <textarea
               value={form.notes}
-              onChange={(e) => update("notes", e.target.value)}
+              onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
               placeholder="Catatan tambahan tentang campaign (optional)"
               rows={4}
               className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm resize-y"

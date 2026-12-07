@@ -38,12 +38,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useSession } from "next-auth/react";
 import { InhouseNavTabs } from "@/components/dashboard/inhouse-nav-tabs";
+import { MasterCombobox } from "@/components/master/master-combobox";
 import { formatRupiah } from "@/lib/contribution-template";
+import { can } from "@/lib/permissions";
 
 interface PlanItem {
   id: string;
   title: string;
+  brandId?: string | null;
   brandName?: string | null;
   totalAmount: number;
   date: string;
@@ -55,6 +59,8 @@ interface PlanItem {
 
 export function ContributionsClient() {
   const router = useRouter();
+  const { data: session } = useSession();
+  const canCreateMaster = can(session?.user?.role, "master:write");
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -63,7 +69,8 @@ export function ContributionsClient() {
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState("Contribution Plan CAU");
-  const [newBrand, setNewBrand] = useState("");
+  const [newBrandId, setNewBrandId] = useState<string | null>(null);
+  const [newBrandName, setNewBrandName] = useState("");
   const [newAmount, setNewAmount] = useState("1000000");
 
   // Delete plan state
@@ -99,7 +106,7 @@ export function ContributionsClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: newTitle || "Contribution Plan CAU",
-          brandName: newBrand || null,
+          brandId: newBrandId,
           totalAmount: parsedAmount,
           useDefaultTemplate: true,
         }),
@@ -352,12 +359,20 @@ export function ContributionsClient() {
               </div>
 
               <div className="grid gap-1.5">
-                <Label htmlFor="brand-name">Nama Brand (Opsional)</Label>
-                <Input
-                  id="brand-name"
-                  value={newBrand}
-                  onChange={(e) => setNewBrand(e.target.value)}
-                  placeholder="e.g. Erigo, Somethinc, dsb."
+                <Label>Brand (Opsional)</Label>
+                <MasterCombobox
+                  endpoint="/api/master/brands"
+                  value={newBrandId}
+                  selectedLabel={newBrandName}
+                  onChange={(id, item) => {
+                    setNewBrandId(id);
+                    setNewBrandName(item?.name ?? "");
+                  }}
+                  placeholder="— Pilih brand dari Master Data —"
+                  searchPlaceholder="Cari atau tambah brand..."
+                  allowCreate={canCreateMaster}
+                  createLabel="Tambah brand baru"
+                  renderMeta={(it) => it.industry ?? null}
                 />
               </div>
 

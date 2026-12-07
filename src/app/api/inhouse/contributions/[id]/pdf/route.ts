@@ -38,6 +38,7 @@ export const GET = withAuth<{ id: string }>(
     const plan = await prisma.contributionPlan.findUnique({
       where: { id },
       include: {
+        brand: { select: { name: true } },
         members: { orderBy: { name: "asc" } },
         tasks: { orderBy: { orderNumber: "asc" } },
         productionCosts: { orderBy: { createdAt: "asc" } },
@@ -79,7 +80,7 @@ export const GET = withAuth<{ id: string }>(
 
     const pdfData: ContributionPlanReportData = {
       title: plan.title,
-      brandName: plan.brandName,
+      brandName: plan.brand?.name ?? plan.brandName,
       totalAmount,
       objective: plan.objective,
       planType: plan.planType,

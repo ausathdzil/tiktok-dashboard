@@ -31,6 +31,9 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { useSession } from "next-auth/react";
+import { MasterCombobox } from "@/components/master/master-combobox";
+import { can } from "@/lib/permissions";
 import {
   calculateContribution,
   formatRupiah,
@@ -66,6 +69,7 @@ interface PlanTask {
 interface PlanData {
   id: string;
   title: string;
+  brandId: string | null;
   brandName: string | null;
   totalAmount: number;
   objective: string | null;
@@ -80,6 +84,8 @@ interface PlanData {
 }
 
 export function ContributionEditorClient({ planId }: { planId: string }) {
+  const { data: session } = useSession();
+  const canCreateMaster = can(session?.user?.role, "master:write");
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -87,6 +93,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
 
   // Form states
   const [title, setTitle] = useState("");
+  const [brandId, setBrandId] = useState<string | null>(null);
   const [brandName, setBrandName] = useState("");
   const [totalAmount, setTotalAmount] = useState<number>(1000000);
   const [objective, setObjective] = useState("");
@@ -120,6 +127,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
 
       const p = planJson.plan as PlanData;
       setTitle(p.title || "");
+      setBrandId(p.brandId ?? null);
       setBrandName(p.brandName || "");
       setTotalAmount(p.totalAmount || 0);
       setObjective(p.objective || "");
@@ -419,6 +427,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title,
+          brandId,
           brandName: brandName || null,
           totalAmount,
           objective,
@@ -453,6 +462,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title,
+          brandId,
           brandName: brandName || null,
           totalAmount,
           objective,
@@ -595,12 +605,20 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="brand-name">Nama Brand / Klien</Label>
-            <Input
-              id="brand-name"
-              value={brandName}
-              onChange={(e) => setBrandName(e.target.value)}
-              placeholder="e.g. Somethinc, Erigo"
+            <Label>Brand / Klien</Label>
+            <MasterCombobox
+              endpoint="/api/master/brands"
+              value={brandId}
+              selectedLabel={brandName}
+              onChange={(id, item) => {
+                setBrandId(id);
+                setBrandName(item?.name ?? "");
+              }}
+              placeholder="— Pilih brand dari Master Data —"
+              searchPlaceholder="Cari atau tambah brand..."
+              allowCreate={canCreateMaster}
+              createLabel="Tambah brand baru"
+              renderMeta={(it) => it.industry ?? null}
             />
           </div>
 

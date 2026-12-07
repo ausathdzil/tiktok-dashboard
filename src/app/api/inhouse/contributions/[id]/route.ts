@@ -3,6 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/authz";
 import { createLogger } from "@/lib/logger";
 import { calculateContribution } from "@/lib/contribution-template";
+import {
+  handleMasterDataError,
+  resolveActiveBrand,
+  uuidSchema,
+} from "@/lib/master-data-server";
 
 const log = createLogger({ module: "api/inhouse/contributions/[id]" });
 
@@ -14,6 +19,7 @@ export const GET = withAuth<{ id: string }>(
     const plan = await prisma.contributionPlan.findUnique({
       where: { id },
       include: {
+        brand: { select: { id: true, name: true, isActive: true } },
         members: {
           orderBy: { name: "asc" },
         },
@@ -58,6 +64,7 @@ export const GET = withAuth<{ id: string }>(
     return NextResponse.json({
       plan: {
         ...plan,
+        brandName: plan.brand?.name ?? plan.brandName,
         totalAmount,
         productionCosts: serializedProductionCosts,
       },
@@ -70,54 +77,77 @@ export const GET = withAuth<{ id: string }>(
 export const PUT = withAuth<{ id: string }>(
   "contribution:write",
   async (req: NextRequest, { params }) => {
-    const { id } = await params;
-    const body = await req.json();
+    try {
+      const { id } = await params;
+      const body = await req.json();
 
-    const existing = await prisma.contributionPlan.findUnique({
-      where: { id },
-    });
-
-    if (!existing) {
-      return NextResponse.json(
-        { error: "Contribution plan tidak ditemukan" },
-        { status: 404 }
-      );
-    }
-
-    const {
-      title,
-      brandName,
-      totalAmount,
-      objective,
-      planType,
-      howTo,
-      notes,
-      date,
-      status,
-      members,
-      tasks,
-      productionCosts,
-    } = body;
-
-    // Use a transaction to update plan, delete old members/tasks/costs, and recreate them
-    await prisma.$transaction(async (tx) => {
-      // 1. Update main plan fields
-      await tx.contributionPlan.update({
+      const existing = await prisma.contributionPlan.findUnique({
         where: { id },
-        data: {
-          ...(title !== undefined && { title }),
-          ...(brandName !== undefined && { brandName }),
-          ...(totalAmount !== undefined && {
-            totalAmount: BigInt(Math.round(Number(totalAmount) || 0)),
-          }),
-          ...(objective !== undefined && { objective }),
-          ...(planType !== undefined && { planType }),
-          ...(howTo !== undefined && { howTo }),
-          ...(notes !== undefined && { notes }),
-          ...(status !== undefined && { status }),
-          ...(date !== undefined && { date: new Date(date) }),
-        },
       });
+
+      if (!existing) {
+        return NextResponse.json(
+          { error: "Contribution plan tidak ditemukan" },
+          { status: 404 }
+        );
+      }
+
+      const {
+        title,
+        brandId,
+        brandName,
+        totalAmount,
+        objective,
+        planType,
+        howTo,
+        notes,
+        date,
+        status,
+        members,
+        tasks,
+        productionCosts,
+      } = body;
+
+      const brandPatch: { brandId?: string | null; brandName?: string | null } = {};
+      if (brandId !== undefined) {
+        if (brandId === null || brandId === "") {
+          brandPatch.brandId = null;
+          brandPatch.brandName = null;
+        } else if (brandId !== existing.brandId) {
+          const validBrandId = uuidSchema.parse(brandId);
+          const brand = await resolveActiveBrand(prisma, validBrandId);
+          brandPatch.brandId = brand.id;
+          brandPatch.brandName = brand.name;
+        } else {
+          const currentBrand = await prisma.brand.findUnique({
+            where: { id: brandId },
+            select: { name: true },
+          });
+          if (currentBrand) brandPatch.brandName = currentBrand.name;
+        }
+      } else if (brandName !== undefined) {
+        brandPatch.brandName = brandName;
+      }
+
+      // Use a transaction to update plan, delete old members/tasks/costs, and recreate them
+      await prisma.$transaction(async (tx) => {
+        // 1. Update main plan fields
+        await tx.contributionPlan.update({
+          where: { id },
+          data: {
+            ...(title !== undefined && { title }),
+            ...brandPatch,
+            ...(totalAmount !== undefined && {
+              totalAmount: BigInt(Math.round(Number(totalAmount) || 0)),
+            }),
+            ...(objective !== undefined && { objective }),
+            ...(planType !== undefined && { planType }),
+            ...(howTo !== undefined && { howTo }),
+            ...(notes !== undefined && { notes }),
+            ...(status !== undefined && { status }),
+            ...(date !== undefined && { date: new Date(date) }),
+          },
+        });
 
       // 2. If members are passed, replace them
       if (Array.isArray(members)) {
@@ -223,54 +253,62 @@ export const PUT = withAuth<{ id: string }>(
       }
     });
 
-    const updated = await prisma.contributionPlan.findUnique({
-      where: { id },
-      include: {
-        members: { orderBy: { name: "asc" } },
-        tasks: { orderBy: { orderNumber: "asc" } },
-        productionCosts: { orderBy: { createdAt: "asc" } },
-      },
-    });
+      const updated = await prisma.contributionPlan.findUnique({
+        where: { id },
+        include: {
+          brand: { select: { id: true, name: true, isActive: true } },
+          members: { orderBy: { name: "asc" } },
+          tasks: { orderBy: { orderNumber: "asc" } },
+          productionCosts: { orderBy: { createdAt: "asc" } },
+        },
+      });
 
-    const numericTotal = Number(updated?.totalAmount ?? 0);
-    const serializedProductionCosts = (updated?.productionCosts || []).map((c) => ({
-      id: c.id,
-      notes: c.notes || "",
-      totalAmount: Number(c.totalAmount),
-      splits: Array.isArray(c.splits) ? c.splits : [],
-      createdAt: c.createdAt.toISOString(),
-      updatedAt: c.updatedAt.toISOString(),
-    }));
+      const numericTotal = Number(updated?.totalAmount ?? 0);
+      const serializedProductionCosts = (updated?.productionCosts || []).map((c) => ({
+        id: c.id,
+        notes: c.notes || "",
+        totalAmount: Number(c.totalAmount),
+        splits: Array.isArray(c.splits) ? c.splits : [],
+        createdAt: c.createdAt.toISOString(),
+        updatedAt: c.updatedAt.toISOString(),
+      }));
 
-    const calculation = updated
-      ? calculateContribution(
-          numericTotal,
-          updated.members.map((m) => ({ name: m.name, userId: m.userId })),
-          updated.tasks.map((t) => ({
-            title: t.title,
-            weight: t.weight,
-            isAllTeam: t.isAllTeam,
-            assignees: t.assignees,
-          })),
-          serializedProductionCosts
-        )
-      : null;
+      const calculation = updated
+        ? calculateContribution(
+            numericTotal,
+            updated.members.map((m) => ({ name: m.name, userId: m.userId })),
+            updated.tasks.map((t) => ({
+              title: t.title,
+              weight: t.weight,
+              isAllTeam: t.isAllTeam,
+              assignees: t.assignees,
+            })),
+            serializedProductionCosts
+          )
+        : null;
 
-    log.info({ planId: id }, "Updated contribution plan");
+      log.info({ planId: id }, "Updated contribution plan");
 
-    return NextResponse.json({
-      plan: {
-        ...updated,
-        totalAmount: numericTotal,
-        productionCosts: serializedProductionCosts,
-      },
-      calculation,
-    });
+      return NextResponse.json({
+        plan: {
+          ...updated,
+          brandName: updated?.brand?.name ?? updated?.brandName ?? null,
+          totalAmount: numericTotal,
+          productionCosts: serializedProductionCosts,
+        },
+        calculation,
+      });
+    } catch (err) {
+      const handled = handleMasterDataError(err);
+      if (handled) return handled;
+      throw err;
+    }
   },
   {
     log,
     errorMessage: "Failed to update contribution plan",
     notFoundMessage: "Contribution plan tidak ditemukan",
+    useFirstZodMessage: true,
   }
 );
 

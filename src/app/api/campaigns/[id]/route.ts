@@ -14,8 +14,16 @@ export const GET = withAuth<{ id: string }>(
     const campaign = await prisma.campaign.findUnique({
       where: { id },
       include: {
+        brand: { select: { id: true, name: true, logoUrl: true, isActive: true } },
+        package: { select: { id: true, name: true, isActive: true } },
         brief: {
-          select: { id: true, brandName: true, status: true, inquiryDate: true },
+          select: {
+            id: true,
+            brandName: true,
+            brand: { select: { name: true } },
+            status: true,
+            inquiryDate: true,
+          },
         },
         videos: {
           orderBy: { postedAt: "desc" },
@@ -39,6 +47,17 @@ export const GET = withAuth<{ id: string }>(
     return NextResponse.json({
       campaign: {
         ...campaign,
+        brandName: campaign.brand?.name ?? campaign.brandName,
+        brandLogoUrl: campaign.brand?.logoUrl ?? campaign.brandLogoUrl,
+        packageType: campaign.package?.name ?? campaign.packageType,
+        brief: campaign.brief
+          ? {
+              id: campaign.brief.id,
+              brandName: campaign.brief.brand?.name ?? campaign.brief.brandName,
+              status: campaign.brief.status,
+              inquiryDate: campaign.brief.inquiryDate,
+            }
+          : null,
         startDate: campaign.startDate.toISOString(),
         endDate: campaign.endDate.toISOString(),
         createdAt: campaign.createdAt.toISOString(),
