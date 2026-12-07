@@ -38,11 +38,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useSession } from "next-auth/react";
 import { InhouseNavTabs } from "@/components/dashboard/inhouse-nav-tabs";
 import { MasterCombobox } from "@/components/master/master-combobox";
 import { formatRupiah } from "@/lib/contribution-template";
-import { can } from "@/lib/permissions";
+import { usePermission } from "@/hooks/use-permission";
 
 interface PlanItem {
   id: string;
@@ -59,8 +58,9 @@ interface PlanItem {
 
 export function ContributionsClient() {
   const router = useRouter();
-  const { data: session } = useSession();
-  const canCreateMaster = can(session?.user?.role, "master:write");
+  const canWrite = usePermission("contribution:write");
+  const canDelete = usePermission("contribution:delete");
+  const canCreateMaster = usePermission("master:write");
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -188,10 +188,12 @@ export function ContributionsClient() {
             Daftar skema pembagian kerja dan alokasi fee brand yang masuk.
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Buat Plan Baru
-        </Button>
+        {canWrite && (
+          <Button onClick={() => setCreateOpen(true)} className="gap-2">
+            <Plus className="h-4 w-4" />
+            Buat Plan Baru
+          </Button>
+        )}
       </div>
 
       {loading ? (
@@ -210,10 +212,12 @@ export function ContributionsClient() {
               Buat rencana kontribusi baru untuk menghitung pembagian gaji tim dari brand
               masuk berdasarkan 13 tahapan kerja standar CAU.
             </p>
-            <Button onClick={() => setCreateOpen(true)} className="gap-2">
-              <Plus className="h-4 w-4" />
-              Buat Plan Pertama
-            </Button>
+            {canWrite && (
+              <Button onClick={() => setCreateOpen(true)} className="gap-2">
+                <Plus className="h-4 w-4" />
+                Buat Plan Pertama
+              </Button>
+            )}
           </CardContent>
         </Card>
       ) : (
@@ -299,34 +303,40 @@ export function ContributionsClient() {
                   )}
 
                   <div className="flex items-center justify-between pt-2 border-t gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => setDeleteTarget(p)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 mr-1" />
-                      Hapus
-                    </Button>
+                    {canDelete ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeleteTarget(p)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 mr-1" />
+                        Hapus
+                      </Button>
+                    ) : (
+                      <span />
+                    )}
 
                     <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={downloadingId === p.id}
-                        onClick={() => handleDownloadPdf(p)}
-                      >
-                        {downloadingId === p.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Download className="h-3.5 w-3.5 mr-1" />
-                        )}
-                        Export PDF
-                      </Button>
+                      {canWrite && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={downloadingId === p.id}
+                          onClick={() => handleDownloadPdf(p)}
+                        >
+                          {downloadingId === p.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5 mr-1" />
+                          )}
+                          Export PDF
+                        </Button>
+                      )}
                       <Button asChild size="sm">
                         <Link href={`/dashboard/inhouse/contributions/${p.id}`}>
                           <ExternalLink className="h-3.5 w-3.5 mr-1" />
-                          Buka / Edit
+                          {canWrite ? "Buka / Edit" : "Lihat Detail"}
                         </Link>
                       </Button>
                     </div>
@@ -339,7 +349,8 @@ export function ContributionsClient() {
       )}
 
       {/* Modal: Buat Contribution Plan Baru */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      {canWrite && (
+        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-[480px]">
           <form onSubmit={handleCreatePlan}>
             <DialogHeader>
@@ -428,35 +439,38 @@ export function ContributionsClient() {
           </form>
         </DialogContent>
       </Dialog>
+      )}
 
       {/* Alert Dialog: Confirm Delete */}
-      <AlertDialog
-        open={!!deleteTarget}
-        onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Hapus Contribution Plan?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Plan &quot;{deleteTarget?.title}&quot; akan dihapus permanen. Aksi ini tidak dapat
-              dibatalkan.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>Batal</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                confirmDelete();
-              }}
-              disabled={deleting}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              {deleting ? "Menghapus..." : "Hapus"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {canDelete && (
+        <AlertDialog
+          open={!!deleteTarget}
+          onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Hapus Contribution Plan?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Plan &quot;{deleteTarget?.title}&quot; akan dihapus permanen. Aksi ini tidak dapat
+                dibatalkan.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deleting}>Batal</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={(e) => {
+                  e.preventDefault();
+                  confirmDelete();
+                }}
+                disabled={deleting}
+                className="bg-destructive hover:bg-destructive/90"
+              >
+                {deleting ? "Menghapus..." : "Hapus"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   );
 }

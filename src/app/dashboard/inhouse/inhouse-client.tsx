@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { getWeekDateRange } from "@/lib/utils";
+import { usePermission } from "@/hooks/use-permission";
 
 import { InhouseNavTabs } from "@/components/dashboard/inhouse-nav-tabs";
 import { InhouseMonthSelector } from "@/components/dashboard/inhouse-month-selector";
@@ -85,6 +86,8 @@ export function InhouseClient({
   initialMonth: number;
   initialYear: number;
 }) {
+  const canWrite = usePermission("inhouse:write");
+  const canDelete = usePermission("inhouse:delete");
   const [month, setMonth] = useState(initialMonth);
   const [year, setYear] = useState(initialYear);
   const [data, setData] = useState<InhouseResponse | null>(null);
@@ -243,18 +246,20 @@ export function InhouseClient({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!report}
-                    onClick={() =>
-                      report &&
-                      setSummaryTarget({ report, weekNumber })
-                    }
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    Evaluasi Week
-                  </Button>
+                  {canWrite && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!report}
+                      onClick={() =>
+                        report &&
+                        setSummaryTarget({ report, weekNumber })
+                      }
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      Evaluasi Week
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -268,19 +273,23 @@ export function InhouseClient({
                     )}
                     Generate PDF
                   </Button>
-                  <InhouseAddVideoDialog
-                    weekNumber={weekNumber}
-                    month={month}
-                    year={year}
-                    onSuccess={load}
-                  />
+                  {canWrite && (
+                    <InhouseAddVideoDialog
+                      weekNumber={weekNumber}
+                      month={month}
+                      year={year}
+                      onSuccess={load}
+                    />
+                  )}
                 </div>
               </div>
 
               {videos.length === 0 ? (
                 <Card>
                   <CardContent className="p-6 text-center text-sm text-muted-foreground">
-                    Belum ada video di week ini. Klik &quot;Tambah Video&quot; untuk mulai.
+                    {canWrite
+                      ? 'Belum ada video di week ini. Klik "Tambah Video" untuk mulai.'
+                      : "Belum ada video di week ini."}
                   </CardContent>
                 </Card>
               ) : (
@@ -289,6 +298,8 @@ export function InhouseClient({
                     <InhouseVideoCard
                       key={v.id}
                       video={v}
+                      canEdit={canWrite}
+                      canDelete={canDelete}
                       onEdit={() => setEditTarget(v)}
                       onDelete={() => setDeleteTarget(v)}
                     />
@@ -300,7 +311,7 @@ export function InhouseClient({
         })}
       </div>
 
-      {editTarget && (
+      {canWrite && editTarget && (
         <InhouseEditVideoDialog
           video={editTarget}
           open={!!editTarget}
@@ -309,7 +320,7 @@ export function InhouseClient({
         />
       )}
 
-      {summaryTarget && (
+      {canWrite && summaryTarget && (
         <InhouseWeekSummaryDialog
           weeklyReport={summaryTarget.report}
           weekNumber={summaryTarget.weekNumber}
@@ -321,34 +332,36 @@ export function InhouseClient({
         />
       )}
 
-      <AlertDialog
-        open={!!deleteTarget}
-        onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Hapus video?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Video &quot;
-              {deleteTarget?.caption?.trim() || "Untitled Video"}&quot; akan dihapus
-              permanen. Aksi ini tidak bisa dibatalkan.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>Batal</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                confirmDelete();
-              }}
-              disabled={deleting}
-              className="bg-destructive/90 hover:bg-destructive"
-            >
-              {deleting ? "Menghapus..." : "Hapus"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {canDelete && (
+        <AlertDialog
+          open={!!deleteTarget}
+          onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Hapus video?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Video &quot;
+                {deleteTarget?.caption?.trim() || "Untitled Video"}&quot; akan dihapus
+                permanen. Aksi ini tidak bisa dibatalkan.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deleting}>Batal</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={(e) => {
+                  e.preventDefault();
+                  confirmDelete();
+                }}
+                disabled={deleting}
+                className="bg-destructive/90 hover:bg-destructive"
+              >
+                {deleting ? "Menghapus..." : "Hapus"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   );
 }

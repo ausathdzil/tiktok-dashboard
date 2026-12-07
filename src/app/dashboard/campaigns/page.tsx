@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { usePermission } from "@/hooks/use-permission";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -38,8 +38,8 @@ interface Campaign {
 }
 
 export default function CampaignsPage() {
-  const { data: session } = useSession();
-  const canEdit = session?.user?.role !== "VIEWER";
+  const canWrite = usePermission("campaign:write");
+  const canDelete = usePermission("campaign:delete");
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<Campaign | null>(null);
@@ -110,7 +110,7 @@ export default function CampaignsPage() {
             Manage brand campaigns dan generate performance reports.
           </p>
         </div>
-        {canEdit && (
+        {canWrite && (
           <Link href="/dashboard/campaigns/new">
             <Button>
               <Plus className="mr-2 h-4 w-4" />
@@ -128,7 +128,7 @@ export default function CampaignsPage() {
             <p className="text-muted-foreground mb-4">
               Belum ada campaign. Buat campaign pertama untuk brand client lo.
             </p>
-            {canEdit && (
+            {canWrite && (
               <Link href="/dashboard/campaigns/new">
                 <Button>
                   <Plus className="mr-2 h-4 w-4" />
@@ -159,7 +159,7 @@ export default function CampaignsPage() {
                         <ExternalLink className="h-4 w-4" />
                       </Button>
                     </Link>
-                    {canEdit && (
+                    {canDelete && (
                       <Button
                         variant="ghost"
                         size="sm"

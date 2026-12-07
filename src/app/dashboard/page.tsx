@@ -1,9 +1,8 @@
 import { Suspense } from "react";
-import { Role } from "@prisma/client";
 import { formatDistanceToNow } from "date-fns";
 import { id as idLocale } from "date-fns/locale";
 
-import { auth } from "@/auth";
+import { requirePagePermission } from "@/lib/page-auth";
 import { getTopVideos } from "@/lib/ranking";
 import { getAllRecommendations } from "@/lib/recommendations";
 import { prisma } from "@/lib/prisma";
@@ -27,14 +26,14 @@ async function getLastScrape() {
 }
 
 export default async function DashboardPage() {
-  const [session, topVideos, recommendations, lastScrape] = await Promise.all([
-    auth(),
+  const session = await requirePagePermission("analytics:read");
+  const [topVideos, recommendations, lastScrape] = await Promise.all([
     getTopVideos(10),
     getAllRecommendations(),
     getLastScrape(),
   ]);
 
-  const userRole: Role = session?.user?.role ?? Role.VIEWER;
+  const userRole = session.user.role;
 
   const lastUpdated = lastScrape
     ? formatDistanceToNow(lastScrape.startedAt, {

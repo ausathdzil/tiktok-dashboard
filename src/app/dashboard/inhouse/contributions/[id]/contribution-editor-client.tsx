@@ -31,9 +31,8 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { useSession } from "next-auth/react";
 import { MasterCombobox } from "@/components/master/master-combobox";
-import { can } from "@/lib/permissions";
+import { usePermission } from "@/hooks/use-permission";
 import {
   calculateContribution,
   formatRupiah,
@@ -84,8 +83,8 @@ interface PlanData {
 }
 
 export function ContributionEditorClient({ planId }: { planId: string }) {
-  const { data: session } = useSession();
-  const canCreateMaster = can(session?.user?.role, "master:write");
+  const canWrite = usePermission("contribution:write");
+  const canCreateMaster = usePermission("master:write");
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -542,45 +541,47 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {status === "DRAFT" && (
+        {canWrite && (
+          <div className="flex items-center gap-2">
+            {status === "DRAFT" && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => handleSave("ACTIVE")}
+                disabled={saving || exportingPdf}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
+              >
+                <CheckCircle className="h-4 w-4" />
+                Aktifkan Plan
+              </Button>
+            )}
             <Button
-              variant="default"
-              size="sm"
-              onClick={() => handleSave("ACTIVE")}
-              disabled={saving || exportingPdf}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
+              variant="outline"
+              onClick={handleExportPdf}
+              disabled={exportingPdf || saving}
+              className="gap-1.5"
             >
-              <CheckCircle className="h-4 w-4" />
-              Aktifkan Plan
+              {exportingPdf ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              Export PDF
             </Button>
-          )}
-          <Button
-            variant="outline"
-            onClick={handleExportPdf}
-            disabled={exportingPdf || saving}
-            className="gap-1.5"
-          >
-            {exportingPdf ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-            Export PDF
-          </Button>
-          <Button
-            onClick={() => handleSave()}
-            disabled={saving || exportingPdf}
-            className="gap-1.5"
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            Simpan Perubahan
-          </Button>
-        </div>
+            <Button
+              onClick={() => handleSave()}
+              disabled={saving || exportingPdf}
+              className="gap-1.5"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              Simpan Perubahan
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Plan Meta & Budget Card */}
@@ -593,7 +594,11 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             </Badge>
           </CardTitle>
         </CardHeader>
-        <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <CardContent>
+          <fieldset
+            disabled={!canWrite}
+            className="grid grid-cols-1 md:grid-cols-3 gap-4 disabled:opacity-90"
+          >
           <div className="space-y-1.5">
             <Label htmlFor="plan-title">Judul Contribution Plan</Label>
             <Input
@@ -616,7 +621,8 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
               }}
               placeholder="— Pilih brand dari Master Data —"
               searchPlaceholder="Cari atau tambah brand..."
-              allowCreate={canCreateMaster}
+              allowCreate={canWrite && canCreateMaster}
+              disabled={!canWrite}
               createLabel="Tambah brand baru"
               renderMeta={(it) => it.industry ?? null}
             />
@@ -655,6 +661,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
               placeholder="Type A, dll."
             />
           </div>
+          </fieldset>
         </CardContent>
       </Card>
 
@@ -674,21 +681,25 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             </p>
           </div>
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setAddUserOpen(true)}
-            className="gap-1.5"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            Tambah Kontributor
-          </Button>
+          {canWrite && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAddUserOpen(true)}
+              className="gap-1.5"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Tambah Kontributor
+            </Button>
+          )}
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-2">
             {members.length === 0 ? (
               <p className="text-xs text-muted-foreground italic">
-                Belum ada kontributor dipilih. Klik &quot;Tambah Kontributor&quot; di atas.
+                {canWrite
+                  ? 'Belum ada kontributor dipilih. Klik "Tambah Kontributor" di atas.'
+                  : "Belum ada kontributor dipilih."}
               </p>
             ) : (
               members.map((m) => (
@@ -702,14 +713,16 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                       ({m.role})
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveMember(m.name)}
-                    className="text-muted-foreground hover:text-destructive transition ml-1"
-                    title="Hapus dari kontributor"
-                  >
-                    ×
-                  </button>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveMember(m.name)}
+                      className="text-muted-foreground hover:text-destructive transition ml-1"
+                      title="Hapus dari kontributor"
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
               ))
             )}
@@ -738,25 +751,29 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             </p>
           </div>
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleAddProductionCostItem}
-            className="gap-1.5 border-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Tambah Biaya Produksi
-          </Button>
+          {canWrite && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleAddProductionCostItem}
+              className="gap-1.5 border-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah Biaya Produksi
+            </Button>
+          )}
         </CardHeader>
         <CardContent className="space-y-4">
           {productionCosts.length === 0 ? (
             <div className="py-6 text-center border border-dashed rounded-lg bg-muted/20">
               <p className="text-xs text-muted-foreground">
-                Belum ada biaya produksi. Klik &quot;Tambah Biaya Produksi&quot; jika proyek ini memiliki pengeluaran alat, transport, konsumsi, atau sewa.
+                {canWrite
+                  ? 'Belum ada biaya produksi. Klik "Tambah Biaya Produksi" jika proyek ini memiliki pengeluaran alat, transport, konsumsi, atau sewa.'
+                  : "Belum ada biaya produksi."}
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <fieldset disabled={!canWrite} className="space-y-3 disabled:opacity-90">
               {productionCosts.map((item, itemIdx) => (
                 <div
                   key={itemIdx}
@@ -785,16 +802,18 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                           {formatRupiah(item.totalAmount)}
                         </span>
                       </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleRemoveProductionCostItem(itemIdx)}
-                        className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
-                        title="Hapus pos biaya ini"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      {canWrite && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRemoveProductionCostItem(itemIdx)}
+                          className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
+                          title="Hapus pos biaya ini"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      )}
                     </div>
                   </div>
 
@@ -804,16 +823,18 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                       <span className="text-[11px] font-semibold text-muted-foreground">
                         Orang yang Terlibat & Biaya per Person:
                       </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleAddSplit(itemIdx)}
-                        className="h-6 text-[11px] px-2 gap-1 text-primary hover:text-primary"
-                      >
-                        <Plus className="h-3 w-3" />
-                        Tambah Orang Terlibat
-                      </Button>
+                      {canWrite && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleAddSplit(itemIdx)}
+                          className="h-6 text-[11px] px-2 gap-1 text-primary hover:text-primary"
+                        >
+                          <Plus className="h-3 w-3" />
+                          Tambah Orang Terlibat
+                        </Button>
+                      )}
                     </div>
 
                     {item.splits.length === 0 ? (
@@ -884,14 +905,16 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                             />
 
                             {/* Remove Split */}
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveSplit(itemIdx, sIdx)}
-                              className="h-7 w-7 text-muted-foreground hover:text-destructive flex items-center justify-center rounded transition"
-                              title="Hapus orang ini dari pos biaya"
-                            >
-                              ×
-                            </button>
+                            {canWrite && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveSplit(itemIdx, sIdx)}
+                                className="h-7 w-7 text-muted-foreground hover:text-destructive flex items-center justify-center rounded transition"
+                                title="Hapus orang ini dari pos biaya"
+                              >
+                                ×
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -899,7 +922,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                   </div>
                 </div>
               ))}
-            </div>
+            </fieldset>
           )}
 
           {/* Bottom calculation recap bar */}
@@ -1076,24 +1099,26 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={handleResetTemplate}
-              className="text-xs text-muted-foreground hover:text-foreground"
-            >
-              <RotateCcw className="h-3.5 w-3.5 mr-1" />
-              Reset Template CSV
-            </Button>
-            <Button size="sm" onClick={handleAddTask} className="gap-1.5">
-              <Plus className="h-3.5 w-3.5" />
-              Tambah Tahapan
-            </Button>
-          </div>
+          {canWrite && (
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={handleResetTemplate}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                Reset Template CSV
+              </Button>
+              <Button size="sm" onClick={handleAddTask} className="gap-1.5">
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Tahapan
+              </Button>
+            </div>
+          )}
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="border rounded-lg overflow-x-auto">
+          <fieldset disabled={!canWrite} className="border rounded-lg overflow-x-auto disabled:opacity-90">
             <table className="w-full text-xs">
               <thead className="bg-muted/60 font-semibold text-muted-foreground border-b">
                 <tr>
@@ -1107,7 +1132,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                   </th>
                   <th className="py-2 px-3 text-left min-w-[220px]">Details</th>
                   <th className="py-2 px-3 text-left min-w-[160px]">Notes</th>
-                  <th className="py-2 px-3 text-center w-12">Aksi</th>
+                  {canWrite && <th className="py-2 px-3 text-center w-12">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -1208,22 +1233,24 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                         placeholder="Notes (mis. siapa yg gak ikut)..."
                       />
                     </td>
-                    <td className="py-2 px-3 text-center">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleRemoveTask(idx)}
-                        className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </td>
+                    {canWrite && (
+                      <td className="py-2 px-3 text-center">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRemoveTask(idx)}
+                          className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </fieldset>
         </CardContent>
       </Card>
 
@@ -1236,49 +1263,52 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
           </Link>
         </Button>
 
-        <div className="flex items-center gap-2">
-          {status === "DRAFT" && (
+        {canWrite && (
+          <div className="flex items-center gap-2">
+            {status === "DRAFT" && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => handleSave("ACTIVE")}
+                disabled={saving || exportingPdf}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
+              >
+                <CheckCircle className="h-4 w-4" />
+                Aktifkan Plan
+              </Button>
+            )}
             <Button
-              variant="default"
-              size="sm"
-              onClick={() => handleSave("ACTIVE")}
-              disabled={saving || exportingPdf}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
+              variant="outline"
+              onClick={handleExportPdf}
+              disabled={exportingPdf || saving}
+              className="gap-1.5"
             >
-              <CheckCircle className="h-4 w-4" />
-              Aktifkan Plan
+              {exportingPdf ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              Export PDF
             </Button>
-          )}
-          <Button
-            variant="outline"
-            onClick={handleExportPdf}
-            disabled={exportingPdf || saving}
-            className="gap-1.5"
-          >
-            {exportingPdf ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-            Export PDF
-          </Button>
-          <Button
-            onClick={() => handleSave()}
-            disabled={saving || exportingPdf}
-            className="gap-1.5"
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            Simpan Perubahan
-          </Button>
-        </div>
+            <Button
+              onClick={() => handleSave()}
+              disabled={saving || exportingPdf}
+              className="gap-1.5"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              Simpan Perubahan
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Modal: Tambah Kontributor */}
-      <Dialog open={addUserOpen} onOpenChange={setAddUserOpen}>
+      {canWrite && (
+        <Dialog open={addUserOpen} onOpenChange={setAddUserOpen}>
         <DialogContent className="sm:max-w-[480px]">
           <DialogHeader>
             <DialogTitle>Tambah Tim Kontributor</DialogTitle>
@@ -1356,6 +1386,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      )}
     </div>
   );
 }

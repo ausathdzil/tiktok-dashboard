@@ -7,13 +7,14 @@ import { toast } from "sonner";
 import type { Role } from "@prisma/client";
 
 import { Button } from "@/components/ui/button";
+import { can } from "@/lib/permissions";
 
 export function RefreshButton({ userRole }: { userRole: Role }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [isLoading, setIsLoading] = useState(false);
 
-  if (userRole === "VIEWER") return null;
+  if (!can(userRole, "analytics:refresh")) return null;
 
   const handleRefresh = async () => {
     setIsLoading(true);
