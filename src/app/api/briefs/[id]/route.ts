@@ -4,6 +4,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { withAuth } from "@/lib/authz";
+import {
+  BRIEF_STATUSES,
+  getBriefStatusTransitionError,
+  isValidBriefStatusTransition,
+  isValidDateRange,
+} from "@/lib/brief-status";
 import { redactBrief } from "@/lib/redact";
 import {
   formatBrandContactDisplay,
@@ -16,15 +22,6 @@ import {
 } from "@/lib/master-data-server";
 
 const log = createLogger({ module: "api/briefs/[id]" });
-
-const BRIEF_STATUSES = [
-  "INQUIRY",
-  "NEGOTIATING",
-  "CONFIRMED",
-  "ACTIVE",
-  "DONE",
-  "ARCHIVED",
-] as const;
 
 const patchSchema = z.object({
   brandId: z.string().uuid("Brand tidak valid").optional(),
@@ -46,7 +43,17 @@ const patchSchema = z.object({
   staffIds: z.array(z.string().uuid("ID staf tidak valid")).optional(),
   internalNotes: z.string().max(5000).nullable().optional(),
   brandNotes: z.string().max(5000).nullable().optional(),
-});
+}).refine(
+  (data) =>
+    isValidDateRange(
+      data.startDate ? new Date(data.startDate) : null,
+      data.endDate ? new Date(data.endDate) : null
+    ),
+  {
+    message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai",
+    path: ["endDate"],
+  }
+);
 
 export const GET = withAuth<{ id: string }>(
   "brief:read",
@@ -140,6 +147,9 @@ export const PATCH = withAuth<{ id: string }>(
         where: { id },
         select: {
           id: true,
+          status: true,
+          startDate: true,
+          endDate: true,
           brandId: true,
           brandContactId: true,
           leadSourceId: true,
@@ -148,6 +158,35 @@ export const PATCH = withAuth<{ id: string }>(
       });
       if (!existing) {
         return NextResponse.json({ error: "Brief not found" }, { status: 404 });
+      }
+
+      if (
+        parsed.status !== undefined &&
+        !isValidBriefStatusTransition(existing.status, parsed.status)
+      ) {
+        return NextResponse.json(
+          { error: getBriefStatusTransitionError(existing.status, parsed.status) },
+          { status: 400 }
+        );
+      }
+
+      const effectiveStartDate =
+        parsed.startDate !== undefined
+          ? parsed.startDate
+            ? new Date(parsed.startDate)
+            : null
+          : existing.startDate;
+      const effectiveEndDate =
+        parsed.endDate !== undefined
+          ? parsed.endDate
+            ? new Date(parsed.endDate)
+            : null
+          : existing.endDate;
+      if (!isValidDateRange(effectiveStartDate, effectiveEndDate)) {
+        return NextResponse.json(
+          { error: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai" },
+          { status: 400 }
+        );
       }
 
       const data: Record<string, unknown> = {};

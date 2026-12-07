@@ -24,6 +24,28 @@ const configSchema = z.object({
   topLocations: z.array(locationSchema).max(10).default([]),
   brandColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#DC2626"),
   tagline: z.string().max(200).nullable().optional(),
+}).superRefine((data, ctx) => {
+  if (data.femalePercent + data.malePercent > 100) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["malePercent"],
+      message: "Total persentase gender (female + male) tidak boleh melebihi 100%",
+    });
+  }
+  if (data.age18_24Percent + data.age25_34Percent + data.age35plusPercent > 100) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["age35plusPercent"],
+      message: "Total persentase kelompok usia tidak boleh melebihi 100%",
+    });
+  }
+  if (data.topLocations.reduce((sum, loc) => sum + loc.percent, 0) > 100) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["topLocations"],
+      message: "Total persentase lokasi teratas tidak boleh melebihi 100%",
+    });
+  }
 });
 
 export const GET = withAuth(
@@ -65,5 +87,5 @@ export const POST = withAuth(
 
     return NextResponse.json({ success: true, config });
   },
-  { log, errorMessage: "Failed to save config" }
+  { log, errorMessage: "Failed to save config", useFirstZodMessage: true }
 );

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { withAuth } from "@/lib/authz";
+import { BRIEF_STATUSES, isValidDateRange } from "@/lib/brief-status";
 import { redactBrief } from "@/lib/redact";
 import {
   formatBrandContactDisplay,
@@ -16,15 +17,6 @@ import {
 } from "@/lib/master-data-server";
 
 const log = createLogger({ module: "api/briefs" });
-
-const BRIEF_STATUSES = [
-  "INQUIRY",
-  "NEGOTIATING",
-  "CONFIRMED",
-  "ACTIVE",
-  "DONE",
-  "ARCHIVED",
-] as const;
 
 const briefSchema = z.object({
   brandId: z.string().uuid("Brand wajib dipilih dari Master Data"),
@@ -46,7 +38,17 @@ const briefSchema = z.object({
   staffIds: z.array(z.string().uuid("ID staf tidak valid")).optional().default([]),
   internalNotes: z.string().max(5000).nullable().optional(),
   brandNotes: z.string().max(5000).nullable().optional(),
-});
+}).refine(
+  (data) =>
+    isValidDateRange(
+      data.startDate ? new Date(data.startDate) : null,
+      data.endDate ? new Date(data.endDate) : null
+    ),
+  {
+    message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai",
+    path: ["endDate"],
+  }
+);
 
 export const GET = withAuth(
   "brief:read",
