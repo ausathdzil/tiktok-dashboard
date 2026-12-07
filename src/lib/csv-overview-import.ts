@@ -23,36 +23,93 @@ const rowSchema = z.object({
 
 export type ParsedDailyRow = z.infer<typeof rowSchema> & { date: Date };
 
+export interface SkippedCsvRow {
+  line: number;
+  reason: string;
+}
+
+export interface ParseOverviewCsvResult {
+  rows: ParsedDailyRow[];
+  skipped: SkippedCsvRow[];
+}
+
+const MONTHS: Record<string, number> = {
+  january: 0,
+  jan: 0,
+  february: 1,
+  feb: 1,
+  march: 2,
+  mar: 2,
+  april: 3,
+  apr: 3,
+  may: 4,
+  june: 5,
+  jun: 5,
+  july: 6,
+  jul: 6,
+  august: 7,
+  aug: 7,
+  september: 8,
+  sep: 8,
+  sept: 8,
+  october: 9,
+  oct: 9,
+  november: 10,
+  nov: 10,
+  december: 11,
+  dec: 11,
+};
+
+const DATE_PATTERN = /^([A-Za-z]+)\.?\s+(\d{1,2})$/;
+
 /**
- * Parse CSV string ke array of daily metrics.
- * Year inference: data ordered dari lama → baru, walk backward dari endDate.
+ * Parse CSV string ke array of daily metrics dan daftar baris yang dilewati.
+ * Year inference: data ordered dari lama → baru, walk backward dari endDate (UTC).
  */
 export function parseOverviewCsv(
   csvContent: string,
   endDate: Date = new Date()
-): ParsedDailyRow[] {
+): ParseOverviewCsvResult {
   // Strip BOM kalau ada
   const cleaned = csvContent.replace(/^\uFEFF/, "");
-  const lines = cleaned.split(/\r?\n/).filter((l) => l.trim());
+  const allLines = cleaned.split(/\r?\n/);
+  const nonEmptyCount = allLines.filter((l) => l.trim().length > 0).length;
 
-  if (lines.length < 2) {
+  if (nonEmptyCount < 2) {
     throw new Error("CSV kosong atau cuma header");
   }
 
-  // Skip header
-  const dataLines = lines.slice(1);
+  // Parse semua row dulu (tanpa tahun), pertahankan nomor baris 1-based asli
+  const rawRows: {
+    line: number;
+    monthIdx: number;
+    day: number;
+    data: Omit<ParsedDailyRow, "date">;
+  }[] = [];
+  const skipped: SkippedCsvRow[] = [];
 
-  const months: Record<string, number> = {
-    January: 0, February: 1, March: 2, April: 3, May: 4, June: 5,
-    July: 6, August: 7, September: 8, October: 9, November: 10, December: 11,
-  };
+  let headerSkipped = false;
 
-  // Parse semua row dulu (tanpa tahun)
-  const rawRows: { monthDay: string; data: Omit<ParsedDailyRow, "date"> }[] = [];
+  for (let i = 0; i < allLines.length; i++) {
+    const lineNum = i + 1;
+    const rawLine = allLines[i]!;
 
-  for (const line of dataLines) {
-    const cells = parseCsvLine(line);
-    if (cells.length < 6) continue;
+    if (!rawLine.trim()) {
+      continue;
+    }
+
+    if (!headerSkipped) {
+      headerSkipped = true;
+      continue;
+    }
+
+    const cells = parseCsvLine(rawLine);
+    if (cells.length < 6) {
+      const reason = `Kolom kurang dari 6 (ditemukan ${cells.length})`;
+      log.warn({ line: lineNum, columnCount: cells.length, reason }, "Skip invalid row");
+      skipped.push({ line: lineNum, reason });
+      continue;
+    }
 
     try {
       const parsed = rowSchema.parse({
@@ -64,28 +121,49 @@ export function parseOverviewCsv(
         shares: cells[5],
       });
 
-      // Validate date format
-      const [monthName, dayStr] = parsed.dateStr.split(" ");
-      if (!monthName || !dayStr) continue;
-      const monthIdx = months[monthName];
-      const day = parseInt(dayStr, 10);
-      if (monthIdx === undefined || isNaN(day)) continue;
+      const match = parsed.dateStr.trim().match(DATE_PATTERN);
+      if (!match) {
+        const reason = `Format tanggal tidak valid: "${parsed.dateStr}"`;
+        log.warn({ line: lineNum, dateStr: parsed.dateStr, reason }, "Skip invalid row");
+        skipped.push({ line: lineNum, reason });
+        continue;
+      }
+
+      const monthToken = match[1]!;
+      const monthIdx = MONTHS[monthToken.toLowerCase()];
+      if (monthIdx === undefined) {
+        const reason = `Nama bulan tidak dikenal: "${monthToken}"`;
+        log.warn({ line: lineNum, dateStr: parsed.dateStr, reason }, "Skip invalid row");
+        skipped.push({ line: lineNum, reason });
+        continue;
+      }
+
+      const day = parseInt(match[2]!, 10);
+      if (Number.isNaN(day) || day < 1 || day > 31) {
+        const reason = `Tanggal di luar rentang 1..31: ${day}`;
+        log.warn({ line: lineNum, dateStr: parsed.dateStr, reason }, "Skip invalid row");
+        skipped.push({ line: lineNum, reason });
+        continue;
+      }
 
       rawRows.push({
-        monthDay: parsed.dateStr,
+        line: lineNum,
+        monthIdx,
+        day,
         data: parsed,
       });
     } catch (e) {
-      log.warn({ line, error: String(e) }, "Skip invalid row");
+      const reason =
+        e instanceof z.ZodError
+          ? e.issues.map((issue) => `${issue.path.join(".") || "row"}: ${issue.message}`).join("; ")
+          : String(e);
+      log.warn({ line: lineNum, error: reason }, "Skip invalid row");
+      skipped.push({ line: lineNum, reason });
     }
   }
 
-  if (rawRows.length === 0) {
-    throw new Error("Nggak ada data valid di CSV");
-  }
-
   // Year inference: walk backward dari last row (paling recent)
-  const endYear = endDate.getFullYear();
+  const endYear = endDate.getUTCFullYear();
   const result: ParsedDailyRow[] = [];
 
   let currentYear = endYear;
@@ -93,21 +171,36 @@ export function parseOverviewCsv(
 
   for (let i = rawRows.length - 1; i >= 0; i--) {
     const row = rawRows[i]!;
-    const [monthName, dayStr] = row.monthDay.split(" ");
-    const monthIdx = months[monthName!]!;
-    const day = parseInt(dayStr!, 10);
 
     // Kalau current month > prev month (di iterasi backward) = tahun mundur
-    if (prevMonthIdx !== null && monthIdx > prevMonthIdx) {
-      currentYear -= 1;
+    const candidateYear =
+      prevMonthIdx !== null && row.monthIdx > prevMonthIdx
+        ? currentYear - 1
+        : currentYear;
+
+    const date = new Date(Date.UTC(candidateYear, row.monthIdx, row.day));
+    const isValidCalendarDate =
+      date.getUTCFullYear() === candidateYear &&
+      date.getUTCMonth() === row.monthIdx &&
+      date.getUTCDate() === row.day;
+
+    if (!isValidCalendarDate) {
+      const reason = `Tanggal kalender mustahil: "${row.data.dateStr}" pada tahun ${candidateYear}`;
+      log.warn(
+        { line: row.line, dateStr: row.data.dateStr, year: candidateYear, reason },
+        "Skip impossible calendar date"
+      );
+      skipped.push({ line: row.line, reason });
+      continue;
     }
 
-    const date = new Date(Date.UTC(currentYear, monthIdx, day));
+    currentYear = candidateYear;
+    prevMonthIdx = row.monthIdx;
     result.unshift({ ...row.data, date });
-    prevMonthIdx = monthIdx;
   }
 
-  return result;
+  skipped.sort((a, b) => a.line - b.line);
+  return { rows: result, skipped };
 }
 
 /** Naive CSV parser yang handle quoted fields */

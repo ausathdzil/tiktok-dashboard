@@ -34,21 +34,39 @@ export async function POST(req: NextRequest) {
     }
 
     const csvContent = await file.text();
-    const rows = parseOverviewCsv(csvContent);
+    let parsed: ReturnType<typeof parseOverviewCsv>;
+    try {
+      parsed = parseOverviewCsv(csvContent);
+    } catch (parseErr) {
+      const msg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+      log.warn({ error: msg }, "CSV parse failed");
+      return NextResponse.json({ error: msg }, { status: 400 });
+    }
+
+    const { rows, skipped } = parsed;
 
     if (rows.length === 0) {
-      return NextResponse.json({ error: "No valid rows found" }, { status: 400 });
+      log.warn({ skippedCount: skipped.length, skipped }, "Import skipped all rows");
+      return NextResponse.json(
+        { error: "No valid rows found", skippedCount: skipped.length, skipped },
+        { status: 400 }
+      );
     }
 
     const result = await importDailyMetrics(rows);
 
-    log.info({ ...result, totalParsed: rows.length }, "Import success");
+    log.info(
+      { ...result, totalParsed: rows.length, skippedCount: skipped.length },
+      "Import success"
+    );
 
     return NextResponse.json({
       success: true,
       totalParsed: rows.length,
       inserted: result.inserted,
       updated: result.updated,
+      skippedCount: skipped.length,
+      skipped,
       dateRange: {
         from: rows[0]!.date.toISOString().slice(0, 10),
         to: rows[rows.length - 1]!.date.toISOString().slice(0, 10),

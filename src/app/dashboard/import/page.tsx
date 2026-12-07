@@ -4,13 +4,15 @@ import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { Upload, CheckCircle2, AlertCircle } from "lucide-react";
+import { Upload, CheckCircle2, AlertCircle, AlertTriangle } from "lucide-react";
 
 interface ImportResult {
   success: boolean;
   totalParsed: number;
   inserted: number;
   updated: number;
+  skippedCount?: number;
+  skipped?: Array<{ line: number; reason: string }>;
   dateRange: { from: string; to: string };
 }
 
@@ -46,7 +48,12 @@ export default function ImportPage() {
       }
 
       setResult(data);
-      toast.success(`Import sukses: ${data.inserted} baru, ${data.updated} update`);
+      const skippedCount = data.skippedCount ?? 0;
+      toast.success(
+        skippedCount > 0
+          ? `Import sukses: ${data.inserted} baru, ${data.updated} update (${skippedCount} baris dilewati)`
+          : `Import sukses: ${data.inserted} baru, ${data.updated} update`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
@@ -117,6 +124,28 @@ export default function ImportPage() {
                     <li>Updated: <strong>{result.updated}</strong> existing days</li>
                     <li>Date range: <strong>{result.dateRange.from}</strong> → <strong>{result.dateRange.to}</strong></li>
                   </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {result && (result.skippedCount ?? 0) > 0 && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20 p-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
+                <div className="flex-1 text-sm">
+                  <p className="font-semibold text-amber-900 dark:text-amber-100">
+                    {result.skippedCount} baris dilewati saat import
+                  </p>
+                  {result.skipped && result.skipped.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-amber-800 dark:text-amber-200 font-mono text-xs">
+                      {result.skipped.map((item) => (
+                        <li key={`${item.line}-${item.reason}`}>
+                          Line {item.line}: {item.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             </div>
