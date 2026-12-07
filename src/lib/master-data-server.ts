@@ -41,6 +41,45 @@ export function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
+export function isForeignKeyConstraintError(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2003"
+  );
+}
+
+/**
+ * Validasi URL opsional menggunakan `new URL(...)` khusus skema http/https.
+ * String kosong diubah menjadi `null`.
+ */
+export const optionalHttpUrlSchema = z
+  .string()
+  .trim()
+  .refine((v) => {
+    if (v === "") return true;
+    try {
+      const parsed = new URL(v);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "URL logo harus berupa alamat http:// atau https:// yang valid")
+  .transform((v) => (v === "" ? null : v))
+  .nullable()
+  .optional();
+
+/**
+ * Validasi integer >= 0 opsional yang mengubah string kosong `""` menjadi `null`
+ * (mencegah z.coerce.number() mengubah "" menjadi 0).
+ */
+export function optionalNonNegativeIntSchema(negativeMessage: string) {
+  return z
+    .preprocess(
+      (v) => (v === "" ? null : v),
+      z.coerce.number().int().min(0, negativeMessage).nullable()
+    )
+    .optional();
+}
+
 /**
  * Parse query param `?active=true|false` menjadi boolean | undefined.
  */

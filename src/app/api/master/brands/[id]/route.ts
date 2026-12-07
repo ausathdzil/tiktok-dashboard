@@ -7,7 +7,9 @@ import { withAuth } from "@/lib/authz";
 import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normalize";
 import {
   handleMasterDataError,
+  isForeignKeyConstraintError,
   MasterDataError,
+  optionalHttpUrlSchema,
   uuidSchema,
 } from "@/lib/master-data-server";
 
@@ -21,17 +23,6 @@ const optionalTrimmedString = (max: number) =>
     .nullable()
     .optional();
 
-const optionalUrlSchema = z
-  .string()
-  .trim()
-  .refine(
-    (v) => v === "" || /^https?:\/\/.+/i.test(v),
-    "URL logo harus diawali http:// atau https://"
-  )
-  .transform((v) => (v === "" ? null : v))
-  .nullable()
-  .optional();
-
 const patchBrandSchema = z.object({
   name: z
     .string()
@@ -39,7 +30,7 @@ const patchBrandSchema = z.object({
     .refine((v) => v.length >= 1, "Nama brand tidak boleh kosong")
     .refine((v) => v.length <= 120, "Nama brand maksimal 120 karakter")
     .optional(),
-  logoUrl: optionalUrlSchema,
+  logoUrl: optionalHttpUrlSchema,
   industry: optionalTrimmedString(100),
   notes: optionalTrimmedString(2000),
   isActive: z.boolean().optional(),
@@ -213,11 +204,6 @@ export const DELETE = withAuth<{ id: string }>(
             contributionPlans: true,
           },
         },
-        contacts: {
-          select: {
-            _count: { select: { briefs: true } },
-          },
-        },
       },
     });
 
@@ -225,26 +211,24 @@ export const DELETE = withAuth<{ id: string }>(
       return NextResponse.json({ error: "Brand tidak ditemukan" }, { status: 404 });
     }
 
-    const contactBriefRefs = brand.contacts.reduce((sum, c) => sum + c._count.briefs, 0);
     const referenceCount =
       brand._count.briefs +
       brand._count.campaigns +
-      brand._count.contributionPlans +
-      contactBriefRefs;
+      brand._count.contributionPlans;
 
-    if (referenceCount > 0) {
+    async function softDeleteBrand(refCount: number) {
       const deactivated = await prisma.brand.update({
         where: { id },
         data: { isActive: false },
       });
 
-      log.info({ id, referenceCount }, "Soft-deleted referenced brand");
+      log.info({ id, referenceCount: refCount }, "Soft-deleted referenced brand");
 
       return NextResponse.json({
         success: true,
         softDeleted: true,
-        referenceCount,
-        message: `Brand "${brand.name}" sedang dipakai oleh ${referenceCount} data, sehingga dinonaktifkan (soft delete).`,
+        referenceCount: refCount,
+        message: `Brand "${brand!.name}" sedang dipakai oleh ${refCount} data, sehingga dinonaktifkan (soft delete).`,
         item: {
           ...deactivated,
           createdAt: deactivated.createdAt.toISOString(),
@@ -253,7 +237,19 @@ export const DELETE = withAuth<{ id: string }>(
       });
     }
 
-    await prisma.brand.delete({ where: { id } });
+    if (referenceCount > 0) {
+      return softDeleteBrand(referenceCount);
+    }
+
+    try {
+      await prisma.brand.delete({ where: { id } });
+    } catch (err) {
+      if (isForeignKeyConstraintError(err)) {
+        return softDeleteBrand(1);
+      }
+      throw err;
+    }
+
     log.info({ id, name: brand.name }, "Hard-deleted unreferenced brand");
 
     return NextResponse.json({

@@ -7,6 +7,7 @@ import { withAuth } from "@/lib/authz";
 import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normalize";
 import {
   handleMasterDataError,
+  isForeignKeyConstraintError,
   MasterDataError,
   uuidSchema,
 } from "@/lib/master-data-server";
@@ -116,19 +117,20 @@ export const DELETE = withAuth<{ id: string }>(
     }
 
     const referenceCount = role._count.contributionMembers;
-    if (referenceCount > 0) {
+
+    async function softDeleteTeamRole(refCount: number) {
       const deactivated = await prisma.teamRole.update({
         where: { id },
         data: { isActive: false },
       });
 
-      log.info({ id, referenceCount }, "Soft-deleted referenced team role");
+      log.info({ id, referenceCount: refCount }, "Soft-deleted referenced team role");
 
       return NextResponse.json({
         success: true,
         softDeleted: true,
-        referenceCount,
-        message: `Peran tim "${role.name}" sedang dipakai oleh ${referenceCount} anggota plan, sehingga dinonaktifkan (soft delete).`,
+        referenceCount: refCount,
+        message: `Peran tim "${role!.name}" sedang dipakai oleh ${refCount} anggota plan, sehingga dinonaktifkan (soft delete).`,
         item: {
           ...deactivated,
           createdAt: deactivated.createdAt.toISOString(),
@@ -137,7 +139,19 @@ export const DELETE = withAuth<{ id: string }>(
       });
     }
 
-    await prisma.teamRole.delete({ where: { id } });
+    if (referenceCount > 0) {
+      return softDeleteTeamRole(referenceCount);
+    }
+
+    try {
+      await prisma.teamRole.delete({ where: { id } });
+    } catch (err) {
+      if (isForeignKeyConstraintError(err)) {
+        return softDeleteTeamRole(1);
+      }
+      throw err;
+    }
+
     log.info({ id, name: role.name }, "Hard-deleted unreferenced team role");
 
     return NextResponse.json({

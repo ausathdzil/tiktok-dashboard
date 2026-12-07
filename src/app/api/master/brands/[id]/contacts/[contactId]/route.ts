@@ -7,6 +7,7 @@ import { withAuth } from "@/lib/authz";
 import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normalize";
 import {
   handleMasterDataError,
+  isForeignKeyConstraintError,
   MasterDataError,
   uuidSchema,
 } from "@/lib/master-data-server";
@@ -152,19 +153,20 @@ export const DELETE = withAuth<{ id: string; contactId: string }>(
     }
 
     const referenceCount = contact._count.briefs;
-    if (referenceCount > 0) {
+
+    async function softDeleteContact(refCount: number) {
       const deactivated = await prisma.brandContact.update({
         where: { id: contactId },
         data: { isActive: false, isPrimary: false },
       });
 
-      log.info({ contactId, brandId, referenceCount }, "Soft-deleted referenced brand contact");
+      log.info({ contactId, brandId, referenceCount: refCount }, "Soft-deleted referenced brand contact");
 
       return NextResponse.json({
         success: true,
         softDeleted: true,
-        referenceCount,
-        message: `Kontak "${contact.name}" sedang dipakai oleh ${referenceCount} brief, sehingga dinonaktifkan (soft delete).`,
+        referenceCount: refCount,
+        message: `Kontak "${contact!.name}" sedang dipakai oleh ${refCount} brief, sehingga dinonaktifkan (soft delete).`,
         item: {
           ...deactivated,
           createdAt: deactivated.createdAt.toISOString(),
@@ -173,7 +175,19 @@ export const DELETE = withAuth<{ id: string; contactId: string }>(
       });
     }
 
-    await prisma.brandContact.delete({ where: { id: contactId } });
+    if (referenceCount > 0) {
+      return softDeleteContact(referenceCount);
+    }
+
+    try {
+      await prisma.brandContact.delete({ where: { id: contactId } });
+    } catch (err) {
+      if (isForeignKeyConstraintError(err)) {
+        return softDeleteContact(1);
+      }
+      throw err;
+    }
+
     log.info({ contactId, brandId }, "Hard-deleted unreferenced brand contact");
 
     return NextResponse.json({

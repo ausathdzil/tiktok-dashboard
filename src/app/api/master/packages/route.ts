@@ -9,6 +9,7 @@ import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normali
 import {
   handleMasterDataError,
   MasterDataError,
+  optionalNonNegativeIntSchema,
   parseActiveFilter,
 } from "@/lib/master-data-server";
 
@@ -28,14 +29,9 @@ const createPackageSchema = z.object({
     .transform((v) => cleanDisplayName(v))
     .refine((v) => v.length >= 1, "Nama paket wajib diisi")
     .refine((v) => v.length <= 120, "Nama paket maksimal 120 karakter"),
-  basePrice: z.coerce.number().int().min(0, "Harga dasar tidak boleh negatif").nullable().optional(),
+  basePrice: optionalNonNegativeIntSchema("Harga dasar tidak boleh negatif"),
   defaultDeliverables: optionalTrimmedString(2000),
-  defaultViewsGuarantee: z.coerce
-    .number()
-    .int()
-    .min(0, "Views guarantee tidak boleh negatif")
-    .nullable()
-    .optional(),
+  defaultViewsGuarantee: optionalNonNegativeIntSchema("Views guarantee tidak boleh negatif"),
   description: optionalTrimmedString(2000),
   isActive: z.boolean().optional(),
 });

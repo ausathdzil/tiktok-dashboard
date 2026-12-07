@@ -7,6 +7,7 @@ import { withAuth } from "@/lib/authz";
 import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normalize";
 import {
   handleMasterDataError,
+  isForeignKeyConstraintError,
   MasterDataError,
   uuidSchema,
 } from "@/lib/master-data-server";
@@ -155,21 +156,24 @@ export const DELETE = withAuth<{ id: string }>(
       staff._count.contributionMembers +
       (staff.userId ? 1 : 0);
 
-    if (referenceCount > 0) {
+    async function softDeleteStaff(refCount: number) {
       const deactivated = await prisma.staff.update({
         where: { id },
         data: { isActive: false },
       });
 
-      log.info({ id, referenceCount, hasUser: !!staff.userId }, "Soft-deleted referenced staff");
+      log.info(
+        { id, referenceCount: refCount, hasUser: !!staff!.userId },
+        "Soft-deleted referenced staff"
+      );
 
       return NextResponse.json({
         success: true,
         softDeleted: true,
-        referenceCount,
-        message: staff.userId
-          ? `Staf "${staff.name}" terhubung dengan akun user / ${referenceCount} referensi, sehingga dinonaktifkan (soft delete).`
-          : `Staf "${staff.name}" sedang dipakai oleh ${referenceCount} data, sehingga dinonaktifkan (soft delete).`,
+        referenceCount: refCount,
+        message: staff!.userId
+          ? `Staf "${staff!.name}" terhubung dengan akun user / ${refCount} referensi, sehingga dinonaktifkan (soft delete).`
+          : `Staf "${staff!.name}" sedang dipakai oleh ${refCount} data, sehingga dinonaktifkan (soft delete).`,
         item: {
           ...deactivated,
           createdAt: deactivated.createdAt.toISOString(),
@@ -178,7 +182,19 @@ export const DELETE = withAuth<{ id: string }>(
       });
     }
 
-    await prisma.staff.delete({ where: { id } });
+    if (referenceCount > 0) {
+      return softDeleteStaff(referenceCount);
+    }
+
+    try {
+      await prisma.staff.delete({ where: { id } });
+    } catch (err) {
+      if (isForeignKeyConstraintError(err)) {
+        return softDeleteStaff(1);
+      }
+      throw err;
+    }
+
     log.info({ id, name: staff.name }, "Hard-deleted unreferenced staff");
 
     return NextResponse.json({

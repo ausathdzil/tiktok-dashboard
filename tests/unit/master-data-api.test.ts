@@ -281,12 +281,11 @@ describe("Master Data API (#6) — RBAC, 409 conflict, soft-delete & BigInt", ()
   it("soft-deletes referenced master rows and hard-deletes unreferenced ones", async () => {
     mockAuth.mockResolvedValue(makeSession("ADMIN"));
 
-    // Referenced Brand -> soft delete
+    // Referenced Brand -> soft delete (without double-counting contact briefs)
     mockPrisma.brand.findUnique.mockResolvedValueOnce({
       id: UUID_1,
       name: "Kopi Kenangan",
       _count: { briefs: 2, campaigns: 1, contributionPlans: 0 },
-      contacts: [{ _count: { briefs: 1 } }],
     });
     mockPrisma.brand.update.mockResolvedValueOnce({
       id: UUID_1,
@@ -303,7 +302,7 @@ describe("Master Data API (#6) — RBAC, 409 conflict, soft-delete & BigInt", ()
     const softBody = await softRes.json();
     expect(softRes.status).toBe(200);
     expect(softBody.softDeleted).toBe(true);
-    expect(softBody.referenceCount).toBe(4);
+    expect(softBody.referenceCount).toBe(3);
     expect(mockPrisma.brand.delete).not.toHaveBeenCalled();
 
     // Unreferenced Package -> hard delete
@@ -345,6 +344,85 @@ describe("Master Data API (#6) — RBAC, 409 conflict, soft-delete & BigInt", ()
     const staffSoftBody = await staffSoftRes.json();
     expect(staffSoftBody.softDeleted).toBe(true);
     expect(mockPrisma.staff.delete).not.toHaveBeenCalled();
+  });
+
+  it("falls back to soft-delete when DELETE hits P2003 race condition", async () => {
+    const { Prisma } = await import("@prisma/client");
+    mockAuth.mockResolvedValue(makeSession("ADMIN"));
+
+    mockPrisma.brand.findUnique.mockResolvedValueOnce({
+      id: UUID_1,
+      name: "Race Brand",
+      _count: { briefs: 0, campaigns: 0, contributionPlans: 0 },
+    });
+    mockPrisma.brand.delete.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("FK constraint", {
+        code: "P2003",
+        clientVersion: "6.19.3",
+      })
+    );
+    mockPrisma.brand.update.mockResolvedValueOnce({
+      id: UUID_1,
+      name: "Race Brand",
+      isActive: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const res = await brandDelete(
+      new NextRequest(`http://localhost/api/master/brands/${UUID_1}`, { method: "DELETE" }),
+      { params: Promise.resolve({ id: UUID_1 }) }
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.softDeleted).toBe(true);
+    expect(mockPrisma.brand.update).toHaveBeenCalledWith({
+      where: { id: UUID_1 },
+      data: { isActive: false },
+    });
+  });
+
+  it("treats empty string basePrice as null (not 0) and rejects malformed logoUrl", async () => {
+    mockAuth.mockResolvedValue(makeSession("EDITOR"));
+
+    mockPrisma.package.findUnique.mockResolvedValueOnce(null);
+    mockPrisma.package.create.mockResolvedValueOnce({
+      id: UUID_1,
+      name: "Flexible Pkg",
+      normalizedName: "flexible pkg",
+      basePrice: null,
+      defaultDeliverables: null,
+      defaultViewsGuarantee: null,
+      description: null,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const pkgRes = await packagesPost(
+      jsonReq("http://localhost/api/master/packages", "POST", {
+        name: "Flexible Pkg",
+        basePrice: "",
+        defaultViewsGuarantee: "",
+      })
+    );
+    expect(pkgRes.status).toBe(201);
+    expect(mockPrisma.package.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          basePrice: null,
+          defaultViewsGuarantee: null,
+        }),
+      })
+    );
+
+    const badUrlRes = await brandsPost(
+      jsonReq("http://localhost/api/master/brands", "POST", {
+        name: "Bad URL Brand",
+        logoUrl: "https://",
+      })
+    );
+    expect(badUrlRes.status).toBe(400);
   });
 
   it("supports brand contacts listing and primary switching", async () => {

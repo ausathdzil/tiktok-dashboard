@@ -7,6 +7,7 @@ import { withAuth } from "@/lib/authz";
 import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normalize";
 import {
   handleMasterDataError,
+  isForeignKeyConstraintError,
   MasterDataError,
   uuidSchema,
 } from "@/lib/master-data-server";
@@ -116,19 +117,20 @@ export const DELETE = withAuth<{ id: string }>(
     }
 
     const referenceCount = source._count.briefs;
-    if (referenceCount > 0) {
+
+    async function softDeleteLeadSource(refCount: number) {
       const deactivated = await prisma.leadSource.update({
         where: { id },
         data: { isActive: false },
       });
 
-      log.info({ id, referenceCount }, "Soft-deleted referenced lead source");
+      log.info({ id, referenceCount: refCount }, "Soft-deleted referenced lead source");
 
       return NextResponse.json({
         success: true,
         softDeleted: true,
-        referenceCount,
-        message: `Sumber lead "${source.name}" sedang dipakai oleh ${referenceCount} brief, sehingga dinonaktifkan (soft delete).`,
+        referenceCount: refCount,
+        message: `Sumber lead "${source!.name}" sedang dipakai oleh ${refCount} brief, sehingga dinonaktifkan (soft delete).`,
         item: {
           ...deactivated,
           createdAt: deactivated.createdAt.toISOString(),
@@ -137,7 +139,19 @@ export const DELETE = withAuth<{ id: string }>(
       });
     }
 
-    await prisma.leadSource.delete({ where: { id } });
+    if (referenceCount > 0) {
+      return softDeleteLeadSource(referenceCount);
+    }
+
+    try {
+      await prisma.leadSource.delete({ where: { id } });
+    } catch (err) {
+      if (isForeignKeyConstraintError(err)) {
+        return softDeleteLeadSource(1);
+      }
+      throw err;
+    }
+
     log.info({ id, name: source.name }, "Hard-deleted unreferenced lead source");
 
     return NextResponse.json({

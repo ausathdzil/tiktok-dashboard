@@ -121,7 +121,7 @@ export default function NewCampaignPage() {
                   ...f,
                   brandId: id,
                   brandName: item?.name ?? "",
-                  brandLogoUrl: item?.logoUrl ?? f.brandLogoUrl,
+                  brandLogoUrl: id !== f.brandId ? (item?.logoUrl ?? "") : f.brandLogoUrl,
                 }))
               }
               placeholder="— Pilih brand —"

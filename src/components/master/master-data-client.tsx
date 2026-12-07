@@ -1206,52 +1206,66 @@ export function MasterDataClient({ role }: { role: Role }) {
       </Dialog>
 
       {/* Delete / Soft-Delete Confirmation */}
-      <AlertDialog
-        open={!!deleteTarget}
-        onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {deleteTarget && deleteTarget.referenceCount > 0
-                ? `Nonaktifkan ${currentTabMeta.singular}?`
-                : `Hapus ${currentTabMeta.singular}?`}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {deleteTarget && deleteTarget.referenceCount > 0 ? (
-                <>
-                  <strong>{deleteTarget.name}</strong> sedang direferensikan oleh{" "}
-                  <strong>{deleteTarget.referenceCount}</strong> data lain, sehingga tidak akan
-                  dihapus permanen melainkan <strong>dinonaktifkan (soft delete)</strong> agar data
-                  historis tetap utuh.
-                </>
-              ) : (
-                <>
-                  <strong>{deleteTarget?.name}</strong> belum direferensikan oleh data mana pun dan
-                  akan dihapus permanen.
-                </>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>Batal</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                void confirmDelete();
-              }}
-              disabled={deleting}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              {deleting
-                ? "Memproses..."
-                : deleteTarget && deleteTarget.referenceCount > 0
-                  ? "Nonaktifkan"
-                  : "Hapus Permanen"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {(() => {
+        const isLinkedUserStaff =
+          activeTab === "staff" &&
+          deleteTarget !== null &&
+          Boolean((deleteTarget as StaffItem).userId);
+        const willSoftDelete =
+          deleteTarget !== null && (deleteTarget.referenceCount > 0 || isLinkedUserStaff);
+
+        return (
+          <AlertDialog
+            open={!!deleteTarget}
+            onOpenChange={(o) => !o && !deleting && setDeleteTarget(null)}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {willSoftDelete
+                    ? `Nonaktifkan ${currentTabMeta.singular}?`
+                    : `Hapus ${currentTabMeta.singular}?`}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {isLinkedUserStaff && deleteTarget?.referenceCount === 0 ? (
+                    <>
+                      <strong>{deleteTarget.name}</strong> terhubung dengan akun User sistem,
+                      sehingga tidak akan dihapus permanen melainkan{" "}
+                      <strong>dinonaktifkan (soft delete)</strong>.
+                    </>
+                  ) : willSoftDelete && deleteTarget ? (
+                    <>
+                      <strong>{deleteTarget.name}</strong> sedang direferensikan oleh{" "}
+                      <strong>{deleteTarget.referenceCount}</strong> data lain
+                      {isLinkedUserStaff ? " dan terhubung dengan akun User" : ""}, sehingga tidak
+                      akan dihapus permanen melainkan <strong>dinonaktifkan (soft delete)</strong>{" "}
+                      agar data historis tetap utuh.
+                    </>
+                  ) : (
+                    <>
+                      <strong>{deleteTarget?.name}</strong> belum direferensikan oleh data mana pun
+                      dan akan dihapus permanen.
+                    </>
+                  )}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={deleting}>Batal</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void confirmDelete();
+                  }}
+                  disabled={deleting}
+                  className="bg-destructive hover:bg-destructive/90"
+                >
+                  {deleting ? "Memproses..." : willSoftDelete ? "Nonaktifkan" : "Hapus Permanen"}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        );
+      })()}
     </div>
   );
 }

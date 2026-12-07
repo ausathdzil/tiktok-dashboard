@@ -7,6 +7,7 @@ import { withAuth } from "@/lib/authz";
 import { createDraftContributionPlanForCampaign } from "@/lib/contribution-server";
 import {
   handleMasterDataError,
+  optionalHttpUrlSchema,
   resolveActiveBrand,
   resolveActivePackage,
 } from "@/lib/master-data-server";
@@ -15,16 +16,7 @@ const log = createLogger({ module: "api/campaigns" });
 
 const campaignSchema = z.object({
   brandId: z.string().uuid("Brand wajib dipilih dari Master Data"),
-  brandLogoUrl: z
-    .string()
-    .trim()
-    .refine(
-      (v) => v === "" || /^https?:\/\/.+/i.test(v),
-      "URL logo harus diawali http:// atau https://"
-    )
-    .transform((v) => (v === "" ? null : v))
-    .nullable()
-    .optional(),
+  brandLogoUrl: optionalHttpUrlSchema,
   campaignName: z.string().min(1, "Campaign name wajib diisi").max(200),
   packageId: z.string().uuid("Paket tidak valid").nullable().optional(),
   startDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),

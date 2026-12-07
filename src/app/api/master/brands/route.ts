@@ -8,6 +8,7 @@ import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normali
 import {
   handleMasterDataError,
   MasterDataError,
+  optionalHttpUrlSchema,
   parseActiveFilter,
 } from "@/lib/master-data-server";
 
@@ -21,24 +22,13 @@ const optionalTrimmedString = (max: number) =>
     .nullable()
     .optional();
 
-const optionalUrlSchema = z
-  .string()
-  .trim()
-  .refine(
-    (v) => v === "" || /^https?:\/\/.+/i.test(v),
-    "URL logo harus diawali http:// atau https://"
-  )
-  .transform((v) => (v === "" ? null : v))
-  .nullable()
-  .optional();
-
 const createBrandSchema = z.object({
   name: z
     .string()
     .transform((v) => cleanDisplayName(v))
     .refine((v) => v.length >= 1, "Nama brand wajib diisi")
     .refine((v) => v.length <= 120, "Nama brand maksimal 120 karakter"),
-  logoUrl: optionalUrlSchema,
+  logoUrl: optionalHttpUrlSchema,
   industry: optionalTrimmedString(100),
   notes: optionalTrimmedString(2000),
   isActive: z.boolean().optional(),

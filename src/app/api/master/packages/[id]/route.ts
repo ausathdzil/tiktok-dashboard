@@ -8,7 +8,9 @@ import { serializeBigInts } from "@/lib/serialize";
 import { cleanDisplayName, normalizeMasterName } from "@/lib/master-data-normalize";
 import {
   handleMasterDataError,
+  isForeignKeyConstraintError,
   MasterDataError,
+  optionalNonNegativeIntSchema,
   uuidSchema,
 } from "@/lib/master-data-server";
 
@@ -29,14 +31,9 @@ const patchPackageSchema = z.object({
     .refine((v) => v.length >= 1, "Nama paket tidak boleh kosong")
     .refine((v) => v.length <= 120, "Nama paket maksimal 120 karakter")
     .optional(),
-  basePrice: z.coerce.number().int().min(0, "Harga dasar tidak boleh negatif").nullable().optional(),
+  basePrice: optionalNonNegativeIntSchema("Harga dasar tidak boleh negatif"),
   defaultDeliverables: optionalTrimmedString(2000),
-  defaultViewsGuarantee: z.coerce
-    .number()
-    .int()
-    .min(0, "Views guarantee tidak boleh negatif")
-    .nullable()
-    .optional(),
+  defaultViewsGuarantee: optionalNonNegativeIntSchema("Views guarantee tidak boleh negatif"),
   description: optionalTrimmedString(2000),
   isActive: z.boolean().optional(),
 });
@@ -144,19 +141,20 @@ export const DELETE = withAuth<{ id: string }>(
     }
 
     const referenceCount = pkg._count.briefs + pkg._count.campaigns;
-    if (referenceCount > 0) {
+
+    async function softDeletePackage(refCount: number) {
       const deactivated = await prisma.package.update({
         where: { id },
         data: { isActive: false },
       });
 
-      log.info({ id, referenceCount }, "Soft-deleted referenced package");
+      log.info({ id, referenceCount: refCount }, "Soft-deleted referenced package");
 
       return NextResponse.json({
         success: true,
         softDeleted: true,
-        referenceCount,
-        message: `Paket "${pkg.name}" sedang dipakai oleh ${referenceCount} data, sehingga dinonaktifkan (soft delete).`,
+        referenceCount: refCount,
+        message: `Paket "${pkg!.name}" sedang dipakai oleh ${refCount} data, sehingga dinonaktifkan (soft delete).`,
         item: serializeBigInts({
           ...deactivated,
           createdAt: deactivated.createdAt.toISOString(),
@@ -165,7 +163,19 @@ export const DELETE = withAuth<{ id: string }>(
       });
     }
 
-    await prisma.package.delete({ where: { id } });
+    if (referenceCount > 0) {
+      return softDeletePackage(referenceCount);
+    }
+
+    try {
+      await prisma.package.delete({ where: { id } });
+    } catch (err) {
+      if (isForeignKeyConstraintError(err)) {
+        return softDeletePackage(1);
+      }
+      throw err;
+    }
+
     log.info({ id, name: pkg.name }, "Hard-deleted unreferenced package");
 
     return NextResponse.json({
