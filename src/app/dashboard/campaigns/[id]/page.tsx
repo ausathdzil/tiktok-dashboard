@@ -59,7 +59,7 @@ interface CampaignContributionPlan {
   id: string;
   title: string;
   status: string;
-  totalAmount: number;
+  totalAmount?: number;
 }
 
 interface CampaignDetail {
@@ -85,6 +85,7 @@ export default function CampaignDetailPage({
   const router = useRouter();
   const canWrite = usePermission("campaign:write");
   const canDelete = usePermission("campaign:delete");
+  const canReadContributionSensitive = usePermission("contribution:readSensitive");
   const [campaign, setCampaign] = useState<CampaignDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -318,8 +319,9 @@ export default function CampaignDetailPage({
               </div>
               <div className="text-xs text-muted-foreground mt-0.5">
                 {campaign.contributionPlan.title}
-                {campaign.contributionPlan.totalAmount > 0 &&
-                  ` • Rp ${campaign.contributionPlan.totalAmount.toLocaleString("id-ID")}`}
+                {canReadContributionSensitive &&
+                  (campaign.contributionPlan.totalAmount ?? 0) > 0 &&
+                  ` • Rp ${(campaign.contributionPlan.totalAmount ?? 0).toLocaleString("id-ID")}`}
               </div>
             </div>
           </div>

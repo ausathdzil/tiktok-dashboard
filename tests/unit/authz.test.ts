@@ -49,6 +49,7 @@ const EXPECTED_MATRIX: Record<Permission, Record<Role, boolean>> = {
   "inhouse:write": { ADMIN: true, EDITOR: true, VIEWER: false },
   "inhouse:delete": { ADMIN: true, EDITOR: true, VIEWER: false },
   "contribution:read": { ADMIN: true, EDITOR: true, VIEWER: true },
+  "contribution:readSensitive": { ADMIN: true, EDITOR: true, VIEWER: false },
   "contribution:write": { ADMIN: true, EDITOR: true, VIEWER: false },
   "contribution:delete": { ADMIN: true, EDITOR: true, VIEWER: false },
   "master:read": { ADMIN: true, EDITOR: true, VIEWER: true },

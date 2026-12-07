@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { withAuth } from "@/lib/authz";
+import { redactBrief } from "@/lib/redact";
 import {
   formatBrandContactDisplay,
   handleMasterDataError,
@@ -49,7 +50,7 @@ const patchSchema = z.object({
 
 export const GET = withAuth<{ id: string }>(
   "brief:read",
-  async (_req: NextRequest, { params }) => {
+  async (_req: NextRequest, { session, params }) => {
     const { id } = await params;
 
     const brief = await prisma.brief.findUnique({
@@ -90,35 +91,38 @@ export const GET = withAuth<{ id: string }>(
     }));
 
     return NextResponse.json({
-      brief: {
-        ...brief,
-        brandName: brief.brand?.name ?? brief.brandName,
-        brandContact: brief.contact
-          ? formatBrandContactDisplay(brief.contact)
-          : brief.brandContact,
-        source: brief.leadSource?.name ?? brief.source,
-        packageType: brief.package?.name ?? brief.packageType,
-        assignedTo:
-          staffAssignees.length > 0
-            ? staffAssignees.map((s) => s.name).join(", ")
-            : brief.assignedTo,
-        staffIds: staffAssignees.map((s) => s.id),
-        staffAssignees,
-        inquiryDate: brief.inquiryDate.toISOString(),
-        startDate: brief.startDate?.toISOString() ?? null,
-        endDate: brief.endDate?.toISOString() ?? null,
-        createdAt: brief.createdAt.toISOString(),
-        updatedAt: brief.updatedAt.toISOString(),
-        campaign: brief.campaign
-          ? {
-              id: brief.campaign.id,
-              campaignName: brief.campaign.campaignName,
-              brandName: brief.campaign.brand?.name ?? brief.campaign.brandName,
-              startDate: brief.campaign.startDate.toISOString(),
-              endDate: brief.campaign.endDate.toISOString(),
-            }
-          : null,
-      },
+      brief: redactBrief(
+        {
+          ...brief,
+          brandName: brief.brand?.name ?? brief.brandName,
+          brandContact: brief.contact
+            ? formatBrandContactDisplay(brief.contact)
+            : brief.brandContact,
+          source: brief.leadSource?.name ?? brief.source,
+          packageType: brief.package?.name ?? brief.packageType,
+          assignedTo:
+            staffAssignees.length > 0
+              ? staffAssignees.map((s) => s.name).join(", ")
+              : brief.assignedTo,
+          staffIds: staffAssignees.map((s) => s.id),
+          staffAssignees,
+          inquiryDate: brief.inquiryDate.toISOString(),
+          startDate: brief.startDate?.toISOString() ?? null,
+          endDate: brief.endDate?.toISOString() ?? null,
+          createdAt: brief.createdAt.toISOString(),
+          updatedAt: brief.updatedAt.toISOString(),
+          campaign: brief.campaign
+            ? {
+                id: brief.campaign.id,
+                campaignName: brief.campaign.campaignName,
+                brandName: brief.campaign.brand?.name ?? brief.campaign.brandName,
+                startDate: brief.campaign.startDate.toISOString(),
+                endDate: brief.campaign.endDate.toISOString(),
+              }
+            : null,
+        },
+        session.user.role
+      ),
     });
   },
   { log, errorMessage: "Failed to get brief" }

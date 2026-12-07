@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { withAuth } from "@/lib/authz";
+import { redactBrief } from "@/lib/redact";
 import {
   formatBrandContactDisplay,
   handleMasterDataError,
@@ -49,7 +50,7 @@ const briefSchema = z.object({
 
 export const GET = withAuth(
   "brief:read",
-  async (req: NextRequest) => {
+  async (req: NextRequest, { session }) => {
     const { searchParams } = new URL(req.url);
     const statusFilter = searchParams.get("status");
 
@@ -92,32 +93,35 @@ export const GET = withAuth(
           name: a.staff.name,
           isActive: a.staff.isActive,
         }));
-        return {
-          ...b,
-          // Baca nama terkini dari master relation terlebih dahulu (fallback ke kolom legacy)
-          brandName: b.brand?.name ?? b.brandName,
-          brandContact: b.contact ? formatBrandContactDisplay(b.contact) : b.brandContact,
-          source: b.leadSource?.name ?? b.source,
-          packageType: b.package?.name ?? b.packageType,
-          assignedTo:
-            staffAssignees.length > 0
-              ? staffAssignees.map((s) => s.name).join(", ")
-              : b.assignedTo,
-          staffIds: staffAssignees.map((s) => s.id),
-          staffAssignees,
-          campaign: b.campaign
-            ? {
-                id: b.campaign.id,
-                campaignName: b.campaign.campaignName,
-                brandName: b.campaign.brand?.name ?? b.campaign.brandName,
-              }
-            : null,
-          inquiryDate: b.inquiryDate.toISOString(),
-          startDate: b.startDate?.toISOString() ?? null,
-          endDate: b.endDate?.toISOString() ?? null,
-          createdAt: b.createdAt.toISOString(),
-          updatedAt: b.updatedAt.toISOString(),
-        };
+        return redactBrief(
+          {
+            ...b,
+            // Baca nama terkini dari master relation terlebih dahulu (fallback ke kolom legacy)
+            brandName: b.brand?.name ?? b.brandName,
+            brandContact: b.contact ? formatBrandContactDisplay(b.contact) : b.brandContact,
+            source: b.leadSource?.name ?? b.source,
+            packageType: b.package?.name ?? b.packageType,
+            assignedTo:
+              staffAssignees.length > 0
+                ? staffAssignees.map((s) => s.name).join(", ")
+                : b.assignedTo,
+            staffIds: staffAssignees.map((s) => s.id),
+            staffAssignees,
+            campaign: b.campaign
+              ? {
+                  id: b.campaign.id,
+                  campaignName: b.campaign.campaignName,
+                  brandName: b.campaign.brand?.name ?? b.campaign.brandName,
+                }
+              : null,
+            inquiryDate: b.inquiryDate.toISOString(),
+            startDate: b.startDate?.toISOString() ?? null,
+            endDate: b.endDate?.toISOString() ?? null,
+            createdAt: b.createdAt.toISOString(),
+            updatedAt: b.updatedAt.toISOString(),
+          },
+          session.user.role
+        );
       }),
     });
   },

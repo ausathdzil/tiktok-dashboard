@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/authz";
+import {
+  redactContributionCalculation,
+  redactContributionPlan,
+} from "@/lib/redact";
 import { createLogger } from "@/lib/logger";
 import { calculateContribution } from "@/lib/contribution-template";
 import {
@@ -13,7 +17,7 @@ const log = createLogger({ module: "api/inhouse/contributions/[id]" });
 
 export const GET = withAuth<{ id: string }>(
   "contribution:read",
-  async (_req: NextRequest, { params }) => {
+  async (_req: NextRequest, { session, params }) => {
     const { id } = await params;
 
     const plan = await prisma.contributionPlan.findUnique({
@@ -62,13 +66,16 @@ export const GET = withAuth<{ id: string }>(
     );
 
     return NextResponse.json({
-      plan: {
-        ...plan,
-        brandName: plan.brand?.name ?? plan.brandName,
-        totalAmount,
-        productionCosts: serializedProductionCosts,
-      },
-      calculation,
+      plan: redactContributionPlan(
+        {
+          ...plan,
+          brandName: plan.brand?.name ?? plan.brandName,
+          totalAmount,
+          productionCosts: serializedProductionCosts,
+        },
+        session.user.role
+      ),
+      calculation: redactContributionCalculation(calculation, session.user.role),
     });
   },
   { log, errorMessage: "Failed to get contribution plan" }

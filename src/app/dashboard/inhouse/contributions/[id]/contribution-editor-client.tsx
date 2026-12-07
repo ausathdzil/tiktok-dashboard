@@ -70,7 +70,7 @@ interface PlanData {
   title: string;
   brandId: string | null;
   brandName: string | null;
-  totalAmount: number;
+  totalAmount?: number;
   objective: string | null;
   planType: string | null;
   howTo: string | null;
@@ -85,6 +85,7 @@ interface PlanData {
 export function ContributionEditorClient({ planId }: { planId: string }) {
   const canWrite = usePermission("contribution:write");
   const canCreateMaster = usePermission("master:write");
+  const canReadSensitive = usePermission("contribution:readSensitive");
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -94,7 +95,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
   const [title, setTitle] = useState("");
   const [brandId, setBrandId] = useState<string | null>(null);
   const [brandName, setBrandName] = useState("");
-  const [totalAmount, setTotalAmount] = useState<number>(1000000);
+  const [totalAmount, setTotalAmount] = useState<number>(0);
   const [objective, setObjective] = useState("");
   const [planType, setPlanType] = useState("");
   const [howTo, setHowTo] = useState("");
@@ -588,10 +589,12 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center justify-between">
-            <span>Informasi Brand & Total Kontrak</span>
-            <Badge variant="outline" className="text-xs font-normal">
-              {formatRupiah(totalAmount)}
-            </Badge>
+            <span>{canReadSensitive ? "Informasi Brand & Total Kontrak" : "Informasi Brand & Plan"}</span>
+            {canReadSensitive && (
+              <Badge variant="outline" className="text-xs font-normal">
+                {formatRupiah(totalAmount)}
+              </Badge>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -628,19 +631,21 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="total-amount">Total Brand Masuk (Rp)</Label>
-            <Input
-              id="total-amount"
-              type="number"
-              min="0"
-              step="10000"
-              value={totalAmount}
-              onChange={(e) =>
-                setTotalAmount(parseInt(e.target.value, 10) || 0)
-              }
-            />
-          </div>
+          {canReadSensitive && (
+            <div className="space-y-1.5">
+              <Label htmlFor="total-amount">Total Brand Masuk (Rp)</Label>
+              <Input
+                id="total-amount"
+                type="number"
+                min="0"
+                step="10000"
+                value={totalAmount}
+                onChange={(e) =>
+                  setTotalAmount(parseInt(e.target.value, 10) || 0)
+                }
+              />
+            </div>
+          )}
 
           <div className="space-y-1.5 md:col-span-2">
             <Label htmlFor="plan-objective">Objective (Tujuan)</Label>
@@ -731,6 +736,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
       </Card>
 
       {/* Section: Biaya Produksi (Production Cost) */}
+      {canReadSensitive && (
       <Card className="border-amber-500/30">
         <CardHeader className="pb-3 flex flex-row items-center justify-between">
           <div>
@@ -952,6 +958,7 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* Section: Ringkasan Per Orang (Live Results Display) */}
       <Card className="border-primary/40 bg-gradient-to-br from-background via-background to-primary/5">
@@ -960,20 +967,28 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
             <div>
               <CardTitle className="text-base flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" />
-                <span>Ringkasan Per Orang (Hasil Pembagian Fee)</span>
+                <span>
+                  {canReadSensitive
+                    ? "Ringkasan Per Orang (Hasil Pembagian Fee)"
+                    : "Ringkasan Kontribusi Per Orang"}
+                </span>
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Uang yang diterima dihitung dari akumulasi bobot job (berdasarkan sisa brand) ditambah biaya produksi masing-masing orang.
+                {canReadSensitive
+                  ? "Uang yang diterima dihitung dari akumulasi bobot job (berdasarkan sisa brand) ditambah biaya produksi masing-masing orang."
+                  : "Persentase kontribusi berdasarkan akumulasi bobot job masing-masing anggota tim."}
               </p>
             </div>
-            <div className="text-right">
-              <span className="text-xs text-muted-foreground block">
-                Total Didistribusikan:
-              </span>
-              <span className="text-sm font-bold text-primary">
-                {formatRupiah(calculation.totalDistributedAmount)}
-              </span>
-            </div>
+            {canReadSensitive && (
+              <div className="text-right">
+                <span className="text-xs text-muted-foreground block">
+                  Total Didistribusikan:
+                </span>
+                <span className="text-sm font-bold text-primary">
+                  {formatRupiah(calculation.totalDistributedAmount)}
+                </span>
+              </div>
+            )}
           </div>
         </CardHeader>
         <CardContent>
@@ -983,9 +998,13 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                 <tr>
                   <th className="py-2.5 px-4 text-left">Nama Kontributor</th>
                   <th className="py-2.5 px-4 text-center">Persentase (%)</th>
-                  <th className="py-2.5 px-4 text-right">Fee Persen (Rp)</th>
-                  <th className="py-2.5 px-4 text-right">Biaya Produksi (Rp)</th>
-                  <th className="py-2.5 px-4 text-right">Total Diterima (Rp)</th>
+                  {canReadSensitive && (
+                    <>
+                      <th className="py-2.5 px-4 text-right">Fee Persen (Rp)</th>
+                      <th className="py-2.5 px-4 text-right">Biaya Produksi (Rp)</th>
+                      <th className="py-2.5 px-4 text-right">Total Diterima (Rp)</th>
+                    </>
+                  )}
                   <th className="py-2.5 px-4 text-left">Detail Kontribusi Job</th>
                 </tr>
               </thead>
@@ -998,21 +1017,25 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                     <td className="py-3 px-4 text-center font-bold text-primary">
                       {m.percentage.toFixed(1).replace(".", ",")}%
                     </td>
-                    <td className="py-3 px-4 text-right font-medium text-muted-foreground">
-                      {formatRupiah(m.feeFromPercentage)}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      {m.productionCost > 0 ? (
-                        <span className="font-semibold text-amber-700 dark:text-amber-400">
-                          +{formatRupiah(m.productionCost)}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground text-xs">-</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-right font-bold text-foreground">
-                      {formatRupiah(m.amount)}
-                    </td>
+                    {canReadSensitive && (
+                      <>
+                        <td className="py-3 px-4 text-right font-medium text-muted-foreground">
+                          {formatRupiah(m.feeFromPercentage)}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {m.productionCost > 0 ? (
+                            <span className="font-semibold text-amber-700 dark:text-amber-400">
+                              +{formatRupiah(m.productionCost)}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground text-xs">-</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold text-foreground">
+                          {formatRupiah(m.amount)}
+                        </td>
+                      </>
+                    )}
                     <td className="py-3 px-4">
                       <div className="flex flex-wrap gap-1 max-w-md">
                         {m.breakdown.length === 0 ? (
@@ -1049,15 +1072,19 @@ export function ContributionEditorClient({ planId }: { planId: string }) {
                         .replace(".", ",")}
                       %
                     </td>
-                    <td className="py-3 px-4 text-right font-bold">
-                      {formatRupiah(calculation.unallocatedAmount)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-semibold text-muted-foreground text-xs">
-                      -
-                    </td>
-                    <td className="py-3 px-4 text-right font-bold">
-                      {formatRupiah(calculation.unallocatedAmount)}
-                    </td>
+                    {canReadSensitive && (
+                      <>
+                        <td className="py-3 px-4 text-right font-bold">
+                          {formatRupiah(calculation.unallocatedAmount)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-semibold text-muted-foreground text-xs">
+                          -
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold">
+                          {formatRupiah(calculation.unallocatedAmount)}
+                        </td>
+                      </>
+                    )}
                     <td className="py-3 px-4 text-xs text-muted-foreground">
                       Bobot job yang belum dialokasikan PIC atau disimpan untuk kas tim
                     </td>

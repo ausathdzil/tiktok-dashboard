@@ -48,7 +48,7 @@ interface PlanItem {
   title: string;
   brandId?: string | null;
   brandName?: string | null;
-  totalAmount: number;
+  totalAmount?: number;
   date: string;
   status: string;
   members: Array<{ id: string; name: string; role?: string | null }>;
@@ -61,6 +61,7 @@ export function ContributionsClient() {
   const canWrite = usePermission("contribution:write");
   const canDelete = usePermission("contribution:delete");
   const canCreateMaster = usePermission("master:write");
+  const canReadSensitive = usePermission("contribution:readSensitive");
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -263,14 +264,16 @@ export function ContributionsClient() {
                         </p>
                       )}
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-sm font-bold text-foreground">
-                        {formatRupiah(p.totalAmount)}
+                    {canReadSensitive && p.totalAmount !== undefined && (
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-bold text-foreground">
+                          {formatRupiah(p.totalAmount)}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Total Brand Masuk
+                        </div>
                       </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        Total Brand Masuk
-                      </div>
-                    </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground my-3 pt-3 border-t">

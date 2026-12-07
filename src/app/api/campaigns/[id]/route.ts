@@ -3,12 +3,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
 import { withAuth } from "@/lib/authz";
+import { redactCampaignContributionPlan } from "@/lib/redact";
 
 const log = createLogger({ module: "api/campaigns/[id]" });
 
 export const GET = withAuth<{ id: string }>(
   "campaign:read",
-  async (_req: NextRequest, { params }) => {
+  async (_req: NextRequest, { session, params }) => {
     const { id } = await params;
 
     const campaign = await prisma.campaign.findUnique({
@@ -62,13 +63,16 @@ export const GET = withAuth<{ id: string }>(
         endDate: campaign.endDate.toISOString(),
         createdAt: campaign.createdAt.toISOString(),
         updatedAt: campaign.updatedAt.toISOString(),
-        contributionPlan: campaign.contributionPlan
-          ? {
-              ...campaign.contributionPlan,
-              totalAmount: Number(campaign.contributionPlan.totalAmount),
-              createdAt: campaign.contributionPlan.createdAt.toISOString(),
-            }
-          : null,
+        contributionPlan: redactCampaignContributionPlan(
+          campaign.contributionPlan
+            ? {
+                ...campaign.contributionPlan,
+                totalAmount: Number(campaign.contributionPlan.totalAmount),
+                createdAt: campaign.contributionPlan.createdAt.toISOString(),
+              }
+            : null,
+          session.user.role
+        ),
         videos: campaign.videos.map((v) => ({
           ...v,
           views: Number(v.views),
