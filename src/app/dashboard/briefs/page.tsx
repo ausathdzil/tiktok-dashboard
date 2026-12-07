@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { usePermission } from "@/hooks/use-permission";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -54,8 +54,8 @@ const STATUS_CONFIG: Record<BriefStatus, { label: string; color: string; icon: R
 const STATUS_ORDER: BriefStatus[] = ["INQUIRY", "NEGOTIATING", "CONFIRMED", "ACTIVE", "DONE", "ARCHIVED"];
 
 export default function BriefsPage() {
-  const { data: session } = useSession();
-  const canEdit = session?.user?.role !== "VIEWER";
+  const canWrite = usePermission("brief:write");
+  const canDelete = usePermission("brief:delete");
   const [briefs, setBriefs] = useState<Brief[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -125,7 +125,7 @@ export default function BriefsPage() {
             Track brand inquiry hingga campaign delivery. {totalActive} active deal{totalActive !== 1 ? "s" : ""}.
           </p>
         </div>
-        {canEdit && (
+        {canWrite && (
           <Link href="/dashboard/briefs/new">
             <Button>
               <Plus className="mr-2 h-4 w-4" />
@@ -144,7 +144,7 @@ export default function BriefsPage() {
             <p className="text-muted-foreground mb-4">
               Belum ada brief. Mulai track brand inquiry pertama lo.
             </p>
-            {canEdit && (
+            {canWrite && (
               <Link href="/dashboard/briefs/new">
                 <Button>
                   <Plus className="mr-2 h-4 w-4" />
@@ -204,7 +204,7 @@ export default function BriefsPage() {
                                 <ExternalLink className="h-4 w-4" />
                               </Button>
                             </Link>
-                            {canEdit && (
+                            {canDelete && (
                               <Button
                                 variant="ghost"
                                 size="sm"

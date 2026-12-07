@@ -23,6 +23,7 @@ import type { Role } from "@prisma/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChangePasswordDialog } from "@/components/dashboard/change-password-dialog";
+import { can, ROLE_BADGE_VARIANT, type Permission } from "@/lib/permissions";
 
 interface BriefStats {
   active: number;
@@ -33,7 +34,7 @@ interface NavItem {
   href: string;
   icon: React.ElementType;
   badge?: number;
-  adminOnly?: boolean;
+  permission?: Permission;
 }
 
 function initialsFromName(name: string | null | undefined): string {
@@ -43,9 +44,7 @@ function initialsFromName(name: string | null | undefined): string {
 }
 
 function roleBadgeVariant(role: Role): "default" | "secondary" | "outline" {
-  if (role === "ADMIN") return "default";
-  if (role === "EDITOR") return "secondary";
-  return "outline";
+  return ROLE_BADGE_VARIANT[role] ?? "outline";
 }
 
 export function Sidebar({ user }: { user: Session["user"] }) {
@@ -84,13 +83,13 @@ export function Sidebar({ user }: { user: Session["user"] }) {
       href: "/dashboard/inhouse/contributions",
       icon: Calculator,
     },
-    { label: "Master Data", href: "/dashboard/master", icon: Database },
-    { label: "Channel", href: "/dashboard/channel", icon: Settings, adminOnly: true },
-    { label: "Import", href: "/dashboard/import", icon: Upload, adminOnly: true },
+    { label: "Master Data", href: "/dashboard/master", icon: Database, permission: "master:read" },
+    { label: "Channel", href: "/dashboard/channel", icon: Settings, permission: "channel:manage" },
+    { label: "Import", href: "/dashboard/import", icon: Upload, permission: "import:execute" },
   ];
 
   const navItems = allNavItems.filter(
-    (item) => !item.adminOnly || user.role === "ADMIN"
+    (item) => !item.permission || can(user.role, item.permission)
   );
 
   function isActive(href: string): boolean {

@@ -1,15 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { ArrowLeft, Save } from "lucide-react";
 
-import { can } from "@/lib/permissions";
+import { usePermission } from "@/hooks/use-permission";
 import {
   MasterCombobox,
   MasterMultiCombobox,
@@ -17,9 +16,7 @@ import {
 
 export default function NewBriefPage() {
   const router = useRouter();
-  const { data: session } = useSession();
-  const role = session?.user?.role;
-  const canCreateMaster = can(role, "master:write");
+  const canCreateMaster = usePermission("master:write");
   const today = new Date().toISOString().split("T")[0] ?? "";
 
   const [saving, setSaving] = useState(false);
@@ -35,16 +32,6 @@ export default function NewBriefPage() {
     staffItems: [] as Array<{ id: string; name: string }>,
     internalNotes: "",
   });
-
-  useEffect(() => {
-    if (role === "VIEWER") {
-      router.replace("/dashboard/briefs");
-    }
-  }, [role, router]);
-
-  if (role === "VIEWER") {
-    return null;
-  }
 
   async function handleSubmit() {
     if (!form.brandId) {

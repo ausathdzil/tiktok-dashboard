@@ -43,10 +43,14 @@ function formatDateShort(iso: string): string {
 
 export function InhouseVideoCard({
   video,
+  canEdit = false,
+  canDelete = false,
   onEdit,
   onDelete,
 }: {
   video: InhouseVideoWithEngagement;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -126,21 +130,27 @@ export function InhouseVideoCard({
           </p>
         )}
 
-        <div className="flex items-center gap-2 pt-1 border-t -mx-4 -mb-4 px-4 py-2 mt-1 bg-muted/20 rounded-b-xl">
-          <Button variant="ghost" size="sm" onClick={onEdit} className="flex-1">
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onDelete}
-            className="flex-1 text-red-600 hover:text-red-700"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
-          </Button>
-        </div>
+        {(canEdit || canDelete) && (
+          <div className="flex items-center gap-2 pt-1 border-t -mx-4 -mb-4 px-4 py-2 mt-1 bg-muted/20 rounded-b-xl">
+            {canEdit && (
+              <Button variant="ghost" size="sm" onClick={onEdit} className="flex-1">
+                <Pencil className="h-3.5 w-3.5" />
+                Edit
+              </Button>
+            )}
+            {canDelete && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onDelete}
+                className="flex-1 text-red-600 hover:text-red-700"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </Button>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   );

@@ -58,6 +58,16 @@ export const PERMISSIONS = {
 export type Permission = keyof typeof PERMISSIONS;
 
 /**
+ * Styling badge per role — dipusatkan di sini agar komponen UI tidak
+ * perlu menulis string literal role secara langsung.
+ */
+export const ROLE_BADGE_VARIANT: Record<Role, "default" | "secondary" | "outline"> = {
+  ADMIN: "default",
+  EDITOR: "secondary",
+  VIEWER: "outline",
+};
+
+/**
  * Pure function untuk mengecek apakah `role` memiliki `permission`.
  * Aman dipakai di server maupun client.
  */

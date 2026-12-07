@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState, use } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +19,7 @@ import {
   Download,
 } from "lucide-react";
 
-import { can } from "@/lib/permissions";
+import { usePermission } from "@/hooks/use-permission";
 import { formatRupiah } from "@/lib/contribution-template";
 import {
   MasterCombobox,
@@ -86,10 +85,8 @@ export default function BriefDetailPage({
 }) {
   const { id } = use(params);
   const router = useRouter();
-  const { data: session } = useSession();
-  const role = session?.user?.role;
-  const canEdit = can(role, "brief:write");
-  const canCreateMaster = can(role, "master:write");
+  const canEdit = usePermission("brief:write");
+  const canCreateMaster = usePermission("master:write");
 
   const [brief, setBrief] = useState<BriefDetail | null>(null);
   const [loading, setLoading] = useState(true);

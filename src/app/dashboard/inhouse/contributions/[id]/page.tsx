@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/page-auth";
 import { ContributionEditorClient } from "./contribution-editor-client";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +9,7 @@ export default async function ContributionDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  await requirePagePermission("contribution:read");
   const { id } = await params;
   return <ContributionEditorClient planId={id} />;
 }

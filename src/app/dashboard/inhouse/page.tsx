@@ -1,9 +1,11 @@
+import { requirePagePermission } from "@/lib/page-auth";
 import { InhouseClient } from "./inhouse-client";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default function InhousePage() {
+export default async function InhousePage() {
+  await requirePagePermission("inhouse:read");
   const now = new Date();
   return (
     <InhouseClient
