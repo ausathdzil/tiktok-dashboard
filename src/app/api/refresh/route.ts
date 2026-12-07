@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
-import { Role } from "@prisma/client";
 
 import { runScrape } from "@/lib/scrape";
 import { generateAndSaveRecommendations } from "@/lib/recommendations";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, requireRole, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 
 const log = createLogger({ module: "api/refresh" });
 
@@ -13,11 +12,9 @@ const log = createLogger({ module: "api/refresh" });
 let lastRefreshAt = 0;
 const RATE_LIMIT_MS = 60_000;
 
-export async function POST() {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
-
+export const POST = withAuth(
+  "analytics:refresh",
+  async (_req, { session }) => {
     const now = Date.now();
     const secondsSince = (now - lastRefreshAt) / 1000;
 
@@ -40,15 +37,6 @@ export async function POST() {
       ok: true,
       ...result,
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    log.error({ error: String(err) }, "Refresh failed");
-    return NextResponse.json(
-      {
-        error: err instanceof Error ? err.message : "Refresh failed",
-      },
-      { status: 500 }
-    );
-  }
-}
+  },
+  { log, errorMessage: "Refresh failed" }
+);

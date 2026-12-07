@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getSessionOrThrow, requireRole, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 import { createLogger } from "@/lib/logger";
 import {
   DEFAULT_CONTRIBUTION_TASKS,
@@ -12,10 +11,9 @@ import {
 
 const log = createLogger({ module: "api/inhouse/contributions" });
 
-export async function GET() {
-  try {
-    await getSessionOrThrow();
-
+export const GET = withAuth(
+  "contribution:read",
+  async () => {
     const plans = await prisma.contributionPlan.findMany({
       orderBy: { createdAt: "desc" },
       include: {
@@ -43,19 +41,13 @@ export async function GET() {
     }));
 
     return NextResponse.json({ plans: serializedPlans });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to fetch contribution plans");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to fetch contribution plans" }
+);
 
-export async function POST(req: NextRequest) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const POST = withAuth(
+  "contribution:write",
+  async (req: NextRequest) => {
     const body = await req.json();
 
     const {
@@ -168,11 +160,6 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to create contribution plan");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to create contribution plan" }
+);

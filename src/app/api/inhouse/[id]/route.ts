@@ -1,14 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma, Role } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { createLogger } from "@/lib/logger";
-import {
-  getSessionOrThrow,
-  handleAuthError,
-  requireRole,
-} from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 import { calculateEngagement } from "@/lib/utils";
 
 const log = createLogger({ module: "api/inhouse/[id]" });
@@ -28,13 +24,9 @@ const patchSchema = z.object({
     .optional(),
 });
 
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const PATCH = withAuth<{ id: string }>(
+  "inhouse:write",
+  async (req: NextRequest, { params }) => {
     const { id } = await params;
     const body = await req.json();
     const parsed = patchSchema.parse(body);
@@ -84,52 +76,30 @@ export async function PATCH(
         engagementRate: calculateEngagement(views, likes, comments, shares),
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: "Validation failed", details: err.issues },
-        { status: 400 }
-      );
-    }
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === "P2025"
-    ) {
-      return NextResponse.json({ error: "Video not found" }, { status: 404 });
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to update inhouse video");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to update inhouse video", notFoundMessage: "Video not found" }
+);
 
-export async function DELETE(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN, Role.EDITOR]);
+export const DELETE = withAuth<{ id: string }>(
+  "inhouse:delete",
+  async (_req: NextRequest, { params }) => {
     const { id } = await params;
-    await prisma.inhouseVideo.delete({ where: { id } });
-    log.info({ id }, "Deleted inhouse video");
-    return NextResponse.json({ success: true });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    // DELETE idempotent: kalau record sudah tidak ada (mis. user double-click
-    // atau dihapus di tab lain), anggap sukses biar UX nggak nampilin error.
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === "P2025"
-    ) {
-      log.info("Inhouse video already deleted, treating as success");
-      return NextResponse.json({ success: true, alreadyDeleted: true });
+    try {
+      await prisma.inhouseVideo.delete({ where: { id } });
+      log.info({ id }, "Deleted inhouse video");
+      return NextResponse.json({ success: true });
+    } catch (err) {
+      // DELETE idempotent: kalau record sudah tidak ada (mis. user double-click
+      // atau dihapus di tab lain), anggap sukses biar UX nggak nampilin error.
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2025"
+      ) {
+        log.info("Inhouse video already deleted, treating as success");
+        return NextResponse.json({ success: true, alreadyDeleted: true });
+      }
+      throw err;
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Failed to delete inhouse video");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Failed to delete inhouse video" }
+);

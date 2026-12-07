@@ -1,18 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Role } from "@prisma/client";
 
 import { parseOverviewCsv, importDailyMetrics } from "@/lib/csv-overview-import";
 import { createLogger } from "@/lib/logger";
-import { getSessionOrThrow, requireRole, handleAuthError } from "@/lib/auth-helpers";
+import { withAuth } from "@/lib/authz";
 
 const log = createLogger({ module: "api/import-overview" });
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-export async function POST(req: NextRequest) {
-  try {
-    const session = await getSessionOrThrow();
-    requireRole(session, [Role.ADMIN]);
+export const POST = withAuth(
+  "import:execute",
+  async (req: NextRequest) => {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
 
@@ -72,11 +70,6 @@ export async function POST(req: NextRequest) {
         to: rows[rows.length - 1]!.date.toISOString().slice(0, 10),
       },
     });
-  } catch (err) {
-    const authResp = handleAuthError(err);
-    if (authResp) return authResp;
-    const msg = err instanceof Error ? err.message : String(err);
-    log.error({ error: msg }, "Import failed");
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
+  },
+  { log, errorMessage: "Import failed" }
+);
